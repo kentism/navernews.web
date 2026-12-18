@@ -6,6 +6,41 @@
     'use strict';
     const categories = ['위원회 관련', '방송·통신 관련', '유관기관 관련', '기타'];
     const emptyText = categories.map(category => `■ ${category}\n\n`).join('');
+    const isHeader = line => /^\s*(?:\*\*)?■/.test(line);
+
+    function extractStandaloneUrl(line) {
+        const trimmed = String(line || '').trim();
+        const markdown = trimmed.match(/^\[[^\]]*\]\((.*)\)$/);
+        const url = (markdown ? markdown[1].trim() : trimmed).replace(/^<|>$/g, '');
+        return /^https?:\/\/\S+$/i.test(url) ? url : '';
+    }
+
+    /** Remove spacer lines inside clipping entries, not between notes or sections. */
+    function compactArticleSpacing(text) {
+        const lines = [];
+        let previous = '';
+        let blanks = 0;
+        for (const line of text.split(/\r?\n/)) {
+            if (!line.trim()) {
+                lines.push(line);
+                blanks++;
+                continue;
+            }
+            const kind = isHeader(line) ? 'header' : /^\s*(?:\*\*)?▷/.test(line) ? 'title' :
+                extractStandaloneUrl(line) ? 'url' : 'note';
+            if ((kind === 'title' && ['header', 'title', 'url'].includes(previous)) ||
+                (kind === 'url' && previous === 'title')) {
+                lines.length -= blanks;
+            } else if (kind === 'header' && previous === 'url' && blanks > 1) {
+                lines.length -= blanks - 1;
+            }
+            lines.push(line);
+            previous = kind;
+            blanks = 0;
+        }
+        return lines.join('\n');
+    }
+
     function normalizeUrl(value) {
         try {
             const url = new URL(String(value || '').trim());
@@ -33,12 +68,11 @@
     function insertArticles(currentText, articles, category) {
         const target = categories.includes(category) ? category : '기타';
         const text = currentText || emptyText;
+        const lines = text.split(/\r?\n/);
         const urls = new Set();
-        for (const line of text.split('\n')) {
-            const value = line.trim();
-            const markdown = value.match(/^\[[^\]]*\]\((https?:\/\/.*)\)$/);
-            const candidate = markdown ? markdown[1] : value.replace(/^<|>$/g, '');
-            if (/^https?:\/\/\S+$/.test(candidate)) urls.add(normalizeUrl(candidate));
+        for (const line of lines) {
+            const url = extractStandaloneUrl(line);
+            if (url) urls.add(normalizeUrl(url));
         }
         const entries = [];
         for (const item of articles) {
@@ -48,15 +82,17 @@
             entries.push(buildEntry(item));
         }
         if (!entries.length) return { text, added: 0 };
-        const lines = text.split('\n');
-        const isHeader = line => /^\s*(?:\*\*)?■/.test(line);
         const header = lines.findIndex(line => isHeader(line) && line.includes(target));
-        if (header === -1) return { text: `${text.trimEnd()}\n\n■ ${target}\n${entries.join('\n\n')}\n`, added: entries.length };
+        const block = entries.join('\n');
+        if (header === -1) {
+            const updated = `${text.trimEnd()}\n\n■ ${target}\n${block}\n`;
+            return { text: compactArticleSpacing(updated), added: entries.length };
+        }
         let end = header + 1;
         while (end < lines.length && !isHeader(lines[end])) end++;
         while (end > header + 1 && !lines[end - 1].trim()) end--;
-        lines.splice(end, 0, '', entries.join('\n\n'), '');
-        return { text: lines.join('\n'), added: entries.length };
+        lines.splice(end, 0, block);
+        return { text: compactArticleSpacing(lines.join('\n')), added: entries.length };
     }
-    return { categories, emptyText, normalizeUrl, buildEntry, insertArticles };
+    return { categories, emptyText, normalizeUrl, extractStandaloneUrl, compactArticleSpacing, buildEntry, insertArticles };
 }));

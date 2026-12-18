@@ -80,6 +80,7 @@
                 const response = await ui.request('/clippings-tab');
                 pane.innerHTML = await response.text();
                 window.renderActiveAlerts?.();
+                const initialText = doc.compactArticleSpacing(text);
                 if (window.toastui?.Editor) {
                     initializing = true;
                     try {
@@ -87,7 +88,7 @@
                             el: document.getElementById('editor'), height: '600px',
                             initialEditType: 'wysiwyg', previewStyle: 'vertical',
                             theme: document.body.classList.contains('dark-mode') ? 'dark' : '',
-                            initialValue: text,
+                            initialValue: initialText,
                             toolbarItems: [['heading', 'bold', 'italic', 'strike'], ['hr', 'quote'],
                                 ['ul', 'ol', 'task'], ['table', 'link'], ['code', 'codeblock']],
                             events: { change: () => { if (!initializing && editor) persist(editor.getMarkdown()); } }
@@ -101,7 +102,7 @@
                     area.id = 'clippingTextArea';
                     area.className = 'clipping-plain-editor';
                     area.setAttribute('aria-label', '클리핑 편집');
-                    area.value = text;
+                    area.value = initialText;
                     area.addEventListener('input', () => persist(area.value));
                     document.getElementById('editor').replaceChildren(area);
                 }

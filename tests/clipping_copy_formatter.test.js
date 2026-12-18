@@ -14,9 +14,7 @@ test('일반 복사는 Markdown 표현을 제거하고 URL을 평문으로 유�
 
     assert.equal(formatClippingText(source), [
         '■ 유관기관 관련',
-        '',
         '▷ CPBC : 기사 제목 (06.21.)',
-        '',
         'https://news.cpbc.co.kr/article/1173789?division=NAVER'
     ].join('\n'));
 });
@@ -42,10 +40,24 @@ test('URL 제외 복사는 지원하는 모든 단독 URL 형식을 제거한다
 
     assert.equal(formatClippingText(source, { includeUrls: false }), [
         '▷ 언론사 : 기사 제목1 (06.21.)',
-        '',
         '▷ 언론사 : 기사 제목2 (06.22.)',
-        '',
         '▷ 언론사 : 기사 제목3 (06.23.)'
+    ].join('\n'));
+});
+
+test('기존 편집기 링크를 포함한 클리핑을 분류별로 연속 출력한다', () => {
+    const source = [
+        '■ 방송·통신 관련', '', '▷ A : 첫 기사 (10.23.)',
+        '[https://example.com/1](https://example.com/1)', '', '▷ B : 둘째 기사 (12.18.)',
+        '[URL](https://example.com/2)', '', '■ 기타', '', '메모', '', '다음 문단'
+    ].join('\n');
+    assert.equal(formatClippingText(source), [
+        '■ 방송·통신 관련', '▷ A : 첫 기사 (10.23.)', 'https://example.com/1',
+        '▷ B : 둘째 기사 (12.18.)', 'https://example.com/2', '', '■ 기타', '', '메모', '', '다음 문단'
+    ].join('\n'));
+    assert.equal(formatClippingText(source, { includeUrls: false }), [
+        '■ 방송·통신 관련', '▷ A : 첫 기사 (10.23.)', '▷ B : 둘째 기사 (12.18.)',
+        '', '■ 기타', '', '메모', '', '다음 문단'
     ].join('\n'));
 });
 
