@@ -13,9 +13,14 @@
         href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='75' font-size='75'%3EN%3C/text%3E%3C/svg%3E">
     <link rel="stylesheet" as="style" crossorigin
         href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
-    <link rel="stylesheet" href="https://uicdn.toast.com/editor/3.2.2/toastui-editor.min.css" />
-    <link rel="stylesheet" href="https://uicdn.toast.com/editor/3.2.2/theme/toastui-editor-dark.min.css" />
     <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}?v=title-confirm-1">
+    <link rel="stylesheet" href="{{ url_for('static', path='css/clipping_draft.css') }}?v=1">
+    <link rel="stylesheet" href="{{ url_for('static', path='css/clipping_review.css') }}?v=1">
+    <link rel="stylesheet" href="{{ url_for('static', path='css/search_overview.css') }}?v=1">
+    <link rel="stylesheet" href="{{ url_for('static', path='css/clipping_compare.css') }}?v=1">
+    {% if assistant_enabled %}
+    <link rel="stylesheet" href="{{ url_for('static', path='css/assistant_compare.css') }}?v=1">
+    {% endif %}
     <script>
         window.defaultSearchKeywords = {{ default_keywords|tojson }};
     </script>
@@ -78,6 +83,17 @@
                 <button id="dismissBatchStatusBtn" type="button" class="icon-button" title="검색 상태 닫기" aria-label="검색 상태 닫기" hidden>{{ icon('x') }}</button>
             </div>
         </div>
+        <div id="clippingDraftNotice" class="clipping-draft-notice" hidden>
+            <span role="alert" id="clippingDraftMessage"></span>
+            <button type="button" class="btn-small" id="downloadLocalDraft">이 탭 TXT 저장</button>
+            <button type="button" class="btn-small" id="downloadStoredDraft">저장본 TXT 저장</button>
+            <button type="button" class="btn-small" id="reloadStoredDraft">저장본 불러오기</button>
+            <button type="button" class="btn-small" id="retryClippingSave">저장 재시도</button>
+        </div>
+        <div id="sessionNotice" class="batch-search-status" role="alert" hidden>
+            <span>로그인이 만료되었습니다. 새 탭에서 로그인 후 여기서 다시 시도하세요.</span>
+            <a class="btn-small" href="/login" target="_blank" rel="noopener">다시 로그인</a>
+        </div>
     </div>
 
     <div class="container">
@@ -98,6 +114,7 @@
 
     <footer class="site-footer">
         <span>KCSC · News Clipping</span>
+        <form method="post" action="/logout"><button type="submit" class="btn btn-quiet">로그아웃</button></form>
         <span>사이트 문의 <a href="mailto:knh@kocsc.or.kr">knh@kocsc.or.kr</a></span>
     </footer>
 
@@ -112,19 +129,40 @@
         </button>
     </div>
 
-    <script src="https://uicdn.toast.com/editor/3.2.2/toastui-editor-all.min.js"></script>
-    <script src="{{ url_for('static', path='js/ui_common.js') }}?v=motion-1"></script>
+    {% from 'news_card.html' import news_card %}
+    <template id="newsCardTemplate">{{ news_card(none, '') }}</template>
+    <template id="titleResultTemplate">
+        <div class="article-title-result" data-title-result role="region" aria-label="제목 확인 결과" hidden>
+            <div data-confirmed-content hidden>
+                <div class="confirmed-title-heading"><span>확인한 제목</span><a data-title-source target="_blank" rel="noopener noreferrer"></a></div>
+                <p class="confirmed-title" data-confirmed-title></p>
+                <label class="confirmed-title-choice"><input type="checkbox" data-use-confirmed-title>확인한 제목을 클리핑에 사용</label>
+            </div>
+            <p class="title-confirm-status" data-title-status role="status" aria-live="polite"></p>
+        </div>
+    </template>
+    <script src="{{ url_for('static', path='js/ui_common.js') }}?v=session-1"></script>
     <script src="{{ url_for('static', path='js/ui_motion.js') }}?v=motion-1"></script>
     <script src="{{ url_for('static', path='js/clipping_document.js') }}?v=spacing-1"></script>
     <script src="{{ url_for('static', path='js/clipping_copy_formatter.js') }}?v=spacing-1"></script>
-    <script src="{{ url_for('static', path='js/article_titles.js') }}?v=title-confirm-2"></script>
-    <script src="{{ url_for('static', path='js/clipping_service.js') }}?v=spacing-1"></script>
-    <script src="{{ url_for('static', path='js/notifications.js') }}?v=workspace-2"></script>
-    <script src="{{ url_for('static', path='js/search_collection.js') }}?v=motion-1"></script>
+    <script src="{{ url_for('static', path='js/article_titles.js') }}?v=cards-1"></script>
+    <script src="{{ url_for('static', path='js/news_cards.js') }}?v=1"></script>
+    <script src="{{ url_for('static', path='js/clipping_draft.js') }}?v=1"></script>
+    <script src="{{ url_for('static', path='js/editor_loader.js') }}?v=1"></script>
+    <script src="{{ url_for('static', path='js/clipping_service.js') }}?v=draft-1"></script>
+    <script src="{{ url_for('static', path='js/clipping_review.js') }}?v=1"></script>
+    <script src="{{ url_for('static', path='js/clipping_compare.js') }}?v=1"></script>
+    {% if assistant_enabled %}
+    <script src="{{ url_for('static', path='js/assistant_compare.js') }}?v=1"></script>
+    {% endif %}
+    <script src="{{ url_for('static', path='js/notifications.js') }}?v=watch-2"></script>
+    <script src="{{ url_for('static', path='js/search_collection.js') }}?v=period-2"></script>
     <script src="{{ url_for('static', path='js/search_batch.js') }}?v=workspace-3"></script>
-    <script src="{{ url_for('static', path='js/home_keywords.js') }}?v=workspace-3"></script>
+    <script src="{{ url_for('static', path='js/home_keywords.js') }}?v=plan-1"></script>
     <script src="{{ url_for('static', path='js/search_tabs.js') }}?v=motion-1"></script>
-    <script src="{{ url_for('static', path='js/main.js') }}?v=recent-1"></script>
+    <script src="{{ url_for('static', path='js/search_overview.js') }}?v=1"></script>
+    <script src="{{ url_for('static', path='js/search_plan.js') }}?v=1"></script>
+    <script src="{{ url_for('static', path='js/main.js') }}?v=overview-1"></script>
 </body>
 
 </html>

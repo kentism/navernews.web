@@ -1,6 +1,6 @@
 from fastapi import APIRouter, Request
 
-from app_config import DEFAULT_KEYWORDS
+from app_config import ASSISTANT_ENABLED, DEFAULT_KEYWORDS
 from routers.auth import require_auth
 
 router = APIRouter()
@@ -10,7 +10,9 @@ async def render_page(request, name, **context):
     auth = await require_auth(request)
     if auth:
         return auth
-    return request.app.state.templates.TemplateResponse(request=request, name=name, context=context)
+    return request.app.state.templates.TemplateResponse(
+        request=request, name=name, context={**context, "assistant_enabled": ASSISTANT_ENABLED},
+        headers={"Cache-Control": "no-store"})
 
 
 @router.get("/")

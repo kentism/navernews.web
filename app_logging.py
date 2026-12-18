@@ -3,6 +3,8 @@ import logging
 
 
 def configure_logging() -> None:
+    # HTTPX logs full request URLs, including the Naver search query, at INFO.
+    logging.getLogger("httpx").setLevel(logging.WARNING)
     logging.basicConfig(
         level=logging.INFO,
         format="%(asctime)s %(levelname)s %(name)s %(message)s",

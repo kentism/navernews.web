@@ -1,0 +1,12 @@
+{% from 'icons.html' import icon %}
+<details class="inline-alert-panel clipping-compare">
+    <summary><span>이전 TXT와 비교</span>{{ icon('chevron-down') }}</summary>
+    <p>URL을 포함해 저장한 이전 클리핑 파일을 선택하세요. 현재 초안과의 차이를 이 브라우저에서만 확인합니다.</p>
+    <div class="clipping-compare-actions">
+        <input id="clippingCompareFile" type="file" accept=".txt,text/plain" autocomplete="off" aria-label="이전 클리핑 TXT 파일">
+        <button type="button" class="btn" id="clippingCompareBtn">초안과 비교</button>
+        <button type="button" class="btn btn-quiet" id="clippingCompareReset" hidden>선택 해제</button>
+    </div>
+    <p id="clippingCompareStatus" role="status" aria-live="polite"></p>
+    <div id="clippingCompareResults"></div>
+</details>

@@ -39,7 +39,11 @@
         async function confirm(button) {
             const card = button.closest('.news-card');
             if (!card?.isConnected) return;
-            const panel = card.querySelector('[data-title-result]');
+            let panel = card.querySelector('[data-title-result]');
+            if (!panel) {
+                panel = env.document.getElementById('titleResultTemplate').content.firstElementChild.cloneNode(true);
+                card.querySelector('.news-title').after(panel);
+            }
             let state = states.get(card);
             if (state?.phase === 'loading') return;
             if (state && state.phase !== 'failed') {

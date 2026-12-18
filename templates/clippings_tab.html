@@ -9,11 +9,24 @@
         <button id="copyTextBtn" class="btn btn-primary" type="button">{{ icon('copy') }}텍스트 복사</button>
         <button id="copyTextWithoutUrlsBtn" class="btn" type="button">{{ icon('copy') }}텍스트 복사(URL 제외)</button>
         <button id="downloadClippingBtn" class="btn" type="button">{{ icon('download') }}파일 저장</button>
+        <button id="clippingReviewBtn" class="btn" type="button" aria-controls="clippingReview" aria-expanded="false">{{ icon('check') }}마감 검사</button>
         <button id="clearTextBtn" class="icon-button btn-danger-quiet" type="button" title="클리핑 비우기" aria-label="클리핑 비우기">{{ icon('trash-2') }}</button>
     </div>
 
+    <section id="clippingReview" class="clipping-review" aria-label="마감 검사 결과" hidden>
+        <div class="clipping-review-heading">
+            <strong id="clippingReviewSummary" role="status"></strong>
+            <button id="closeClippingReviewBtn" class="icon-button" type="button" aria-label="마감 검사 결과 닫기">{{ icon('x') }}</button>
+        </div>
+        <p>검사 시점의 초안 표기 기준입니다. 내용을 수정한 뒤에는 다시 검사해주세요.</p>
+        <ul id="clippingReviewItems"></ul>
+    </section>
+
     <div id="editor" class="clipping-editor-container"></div>
     <p class="local-save-status">초안은 현재 브라우저에 저장됩니다.</p>
+
+    {% include 'clipping_compare.html' %}
+    {% if assistant_enabled %}{% include 'assistant_compare.html' %}{% endif %}
 
     <details class="inline-alert-panel">
         <summary>

@@ -25,9 +25,12 @@
     }
     async function request(url, options) {
         const response = await fetch(url, options);
+        const sessionNotice = document.getElementById('sessionNotice');
         if (response.status === 401 || response.redirected) {
-            throw new Error('인증이 만료되었습니다. 다시 로그인해주세요.');
+            if (sessionNotice) sessionNotice.hidden = false;
+            throw Object.assign(new Error('인증이 만료되었습니다. 다시 로그인해주세요.'), { status: 401 });
         }
+        if (sessionNotice && response.ok) sessionNotice.hidden = true;
         if (!response.ok) {
             const data = await response.json().catch(() => ({}));
             throw new Error(typeof data.error === 'string' ? data.error : '요청에 실패했습니다. 다시 시도해주세요.');

@@ -33,7 +33,7 @@ class CollectionResult:
 
 
 async def collect_articles(keyword, headers, since, until="", *, page_size=100,
-                           max_results=NEWS_API_LIMIT) -> CollectionResult:
+                           max_results=NEWS_API_LIMIT, client=None) -> CollectionResult:
     """Collect every retrievable article in a date range without relevance scoring."""
     first, end = parse_date_range(since, until)
     items, seen = [], set()
@@ -42,7 +42,7 @@ async def collect_articles(keyword, headers, since, until="", *, page_size=100,
     start = 1
     while start <= max_results:
         display = min(page_size, max_results - start + 1)
-        page = await fetch_news_page(keyword, headers, start=start, display=display)
+        page = await fetch_news_page(keyword, headers, start=start, display=display, client=client)
         checked += page.raw_count
         for item in page.items:
             try:

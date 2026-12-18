@@ -7,10 +7,13 @@
     let batchPromise = null;
     let batchRunning = false;
     let failedKeywords = [];
+    let failedRange = null;
+    let lastBatch = null;
     let batchPanels = new Set();
 
     function setSearchState(panel, state) {
         panel.dataset.searchState = state;
+        window.NewsOverview?.update();
         panel.querySelector('.search-results-list')?.setAttribute('aria-busy', String(state === 'loading'));
         const button = document.querySelector(`.tabs-nav [data-tab="${panel.id}"]`);
         if (button) button.dataset.searchState = state;
@@ -22,16 +25,54 @@
         observers.get(panel.id)?.disconnect();
         observers.delete(panel.id);
     }
-    function beginRequest(panel) {
-        disconnect(panel);
+    // Each tab owns its request. A notification can yield to a manual action, never the reverse.
+    function beginRequest(panel, kind) {
         panel.searchController?.abort();
+        panel.searchController = new AbortController();
+        const previous = panel.dataset.requestKind;
+        panel.dataset.requestKind = kind;
+        window.NewsOverview?.update();
+        if (kind === 'notification') return panel.searchController;
+        disconnect(panel);
+        if (previous === 'period') {
+            const status = panel.querySelector('[data-collection-status]');
+            if (status) status.textContent = '';
+        }
+        if (previous === 'latest' && kind === 'period') setSearchState(panel, 'ready');
         motion.endLoading(panel);
+        if (kind === 'period' && !panel.querySelector('.search-results-list')) {
+            motion.mountLoading(panel);
+            setSearchState(panel, 'loading');
+        }
         panel.querySelectorAll('[data-search-refresh], [data-collect-search]').forEach(button => {
             button.disabled = false; motion.setBusy(button, false);
         });
-        panel.loadingMore = false;
-        panel.searchController = new AbortController();
+        panel.querySelector('.search-results-list')?.setAttribute('aria-busy', 'true');
         return panel.searchController;
+    }
+    function finishRequest(panel, controller) {
+        if (controller !== panel.searchController) return;
+        const kind = panel.dataset.requestKind;
+        const keyword = panel.dataset.keyword;
+        const info = panel.resultInfo;
+        const matches = failedRange ? kind === 'period' &&
+            info?.since === failedRange.since && info?.until === failedRange.until : kind === 'latest';
+        if (!batchRunning && matches && lastBatch && failedKeywords.includes(keyword) &&
+                panel.dataset.searchState === 'ready' && !panel.dataset.failedRequest) {
+            failedKeywords = failedKeywords.filter(item => item !== keyword);
+            if (!document.getElementById('batchSearchStatus').hidden) {
+                updateBatchStatus({ ...lastBatch, failed: failedKeywords });
+            }
+        }
+        delete panel.dataset.requestKind;
+        window.NewsOverview?.update();
+        panel.searchController = null;
+        panel.querySelector('.search-results-list')?.setAttribute('aria-busy', 'false');
+    }
+    function canRefreshFromNotification(panel) {
+        return panel.isConnected && panel.dataset.mode === 'latest' && panel.dataset.searchState === 'ready' &&
+            !panel.dataset.failedRequest &&
+            !panel.querySelector('[data-title-confirm]:disabled, [data-title-result]:not([hidden]), [data-use-confirmed-title]:checked, .clip-popup-menu.show');
     }
     function applyLayout() {
         const grid = ui.read('navernews_search_layout') === 'grid';
@@ -51,6 +92,7 @@
         document.querySelectorAll('.tab-pane').forEach(pane => pane.classList.toggle('active', pane.id === id));
         document.querySelectorAll('.tabs-nav-wrapper .tab-btn').forEach(button => button.classList.toggle('active', button.dataset.tab === id));
         if (id === 'clippings') window.loadClippingsTab();
+        if (id === 'homeTab') window.NewsOverview?.update();
         if (previous !== next) motion.reveal(next);
         motion.syncLoading(next);
         motion.scrollTab(document.querySelector(`.tabs-nav [data-tab="${id}"]`));
@@ -67,6 +109,10 @@
         panel.dataset.start = list.dataset.nextStart || '1';
         panel.dataset.hasMore = list.dataset.hasMore || 'false';
         panel.dataset.mode = list.dataset.mode || 'latest';
+        panel.resultInfo = { mode: panel.dataset.mode, time: Date.now() };
+        delete panel.failedPeriod;
+        delete panel.dataset.failedRequest;
+        setSearchState(panel, 'ready');
         window.syncVisibleWatchCheckboxes?.();
         applyLayout();
         window.NewsSearchCollection.initialize(panel);
@@ -91,8 +137,9 @@
     }
 
     function installSentinel(panel) {
-        panel.querySelector('.panel-sentinel')?.remove();
+        disconnect(panel);
         if (panel.dataset.mode !== 'latest') return;
+        panel.querySelector('.panel-sentinel')?.remove();
         const sentinel = document.createElement('div');
         sentinel.className = 'panel-sentinel';
         panel.querySelector('.search-results-list').append(sentinel);
@@ -104,16 +151,15 @@
         sentinelMessage(panel, '', true);
         if (batchRunning) return;
         const observer = new IntersectionObserver(entries => {
-            if (entries.some(entry => entry.isIntersecting)) loadMore(panel);
+            if (observers.get(panel.id) === observer && entries.some(entry => entry.isIntersecting)) loadMore(panel);
         }, { rootMargin: '300px' });
         observers.set(panel.id, observer);
         observer.observe(sentinel);
     }
 
     async function loadMore(panel) {
-        if (panel.loadingMore || panel.dataset.hasMore !== 'true') return;
-        panel.loadingMore = true;
-        const controller = panel.searchController;
+        if (panel.dataset.hasMore !== 'true' || (panel.dataset.requestKind && panel.dataset.requestKind !== 'notification')) return;
+        const controller = beginRequest(panel, 'more');
         const form = new FormData();
         form.set('keyword', panel.dataset.keyword);
         form.set('start', panel.dataset.start);
@@ -133,24 +179,46 @@
             panel.dataset.start = next.dataset.nextStart;
             panel.dataset.hasMore = next.dataset.hasMore;
             current.dataset.limitReached = next.dataset.limitReached;
-            disconnect(panel);
+            if (added.length) current.querySelector('.empty-state')?.remove();
+            panel.resultInfo = { mode: 'latest', time: Date.now() };
+            if (panel.dataset.failedRequest === 'more') delete panel.dataset.failedRequest;
             window.NewsSearchCollection.updateCount(panel);
             installSentinel(panel);
             motion.revealResults(panel, added);
         } catch (error) {
             if (error.name !== 'AbortError' && controller === panel.searchController) {
-                disconnect(panel);
+                panel.dataset.failedRequest = 'more';
                 sentinelMessage(panel, error.message, true);
             }
-        } finally { if (controller === panel.searchController) panel.loadingMore = false; }
+        } finally { finishRequest(panel, controller); }
     }
 
-    async function refreshLatest(panel) {
-        const controller = beginRequest(panel);
-        motion.mountLoading(panel);
-        setSearchState(panel, 'loading');
-        const button = panel.querySelector('[data-search-refresh]');
-        if (button) { button.disabled = true; motion.setBusy(button, true); }
+    function initialError(panel, error, action) {
+        setSearchState(panel, 'failed');
+        const content = panel.querySelector('.search-panel-content');
+        const message = document.createElement('p');
+        message.textContent = error.message;
+        message.setAttribute('role', 'alert');
+        const retry = document.createElement('button');
+        retry.type = 'button';
+        retry.className = 'btn-small';
+        retry.textContent = '다시 검색';
+        retry.addEventListener('click', action);
+        const errorState = document.createElement('div');
+        errorState.className = 'search-error-state';
+        errorState.append(message, retry);
+        content.replaceChildren(errorState);
+    }
+
+    async function refreshLatest(panel, automatic = false) {
+        if (automatic && (panel.dataset.requestKind || !canRefreshFromNotification(panel))) return 'skipped';
+        const controller = beginRequest(panel, automatic ? 'notification' : 'latest');
+        if (!automatic) {
+            motion.mountLoading(panel);
+            setSearchState(panel, 'loading');
+            const button = panel.querySelector('[data-search-refresh]');
+            if (button) { button.disabled = true; motion.setBusy(button, true); }
+        }
         const form = new FormData();
         form.set('keyword', panel.dataset.keyword);
         form.set('start', '1');
@@ -159,30 +227,28 @@
             const response = await ui.request('/search-results', { method: 'POST', body: form, signal: controller.signal });
             const html = await response.text();
             if (controller !== panel.searchController || !panel.isConnected) return 'cancelled';
+            // The user may have started checking or selected a title during the fetch.
+            if (automatic && !canRefreshFromNotification(panel)) return 'skipped';
             replaceResults(panel, html);
-            setSearchState(panel, 'ready');
             return 'loaded';
         } catch (error) {
             if (error.name === 'AbortError' || controller !== panel.searchController) return 'cancelled';
-            setSearchState(panel, 'failed');
             ui.toast(error.message);
+            if (automatic) return 'failed';
+            panel.dataset.failedRequest = 'latest';
             if (!panel.querySelector('.search-results-list')) {
-                const content = panel.querySelector('.search-panel-content');
-                const message = document.createElement('p');
-                message.textContent = error.message;
-                message.setAttribute('role', 'alert');
-                const retry = document.createElement('button');
-                retry.type = 'button';
-                retry.className = 'btn-small';
-                retry.textContent = '다시 검색';
-                retry.addEventListener('click', () => refreshLatest(panel));
-                const errorState = document.createElement('div'); errorState.className = 'search-error-state';
-                errorState.append(message, retry); content.replaceChildren(errorState);
-            } else installSentinel(panel);
+                initialError(panel, error, () => refreshLatest(panel));
+            } else {
+                setSearchState(panel, 'failed');
+                installSentinel(panel);
+            }
             return 'failed';
         } finally {
             const refresh = panel.querySelector('[data-search-refresh]');
-            if (refresh && controller === panel.searchController) { refresh.disabled = false; motion.setBusy(refresh, false); }
+            if (!automatic && refresh && controller === panel.searchController) {
+                refresh.disabled = false; motion.setBusy(refresh, false);
+            }
+            finishRequest(panel, controller);
         }
     }
 
@@ -228,6 +294,7 @@
             motion.deactivate(panel);
             const wasActive = panel.classList.contains('active');
             panel.remove(); button.remove();
+            window.NewsOverview?.update();
             if (wasActive) switchTab(document.querySelector('.tabs-nav .tab-btn:last-child')?.dataset.tab || 'homeTab');
             window.NewsSearchTabs?.update();
             motion.scheduleIndicator();
@@ -345,7 +412,7 @@
         const parts = [`검색 ${state.completed} / ${state.total} 처리${done ? ' 완료' : ' 중'}`];
         if (state.reused) parts.push(`기존 탭 ${state.reused}개 재사용`);
         if (state.failed.length) parts.push(`실패 ${state.failed.length}개`);
-        if (state.cancelled) parts.push(`닫힌 탭 ${state.cancelled}개 제외`);
+        if (state.cancelled) parts.push(`취소 ${state.cancelled}개`);
         document.getElementById('batchSearchMessage').textContent = parts.join(' · ');
         const progress = document.getElementById('batchSearchProgress');
         progress.max = Math.max(1, state.total); progress.value = state.completed;
@@ -357,7 +424,7 @@
     }
 
     /** Share one running batch so repeated clicks cannot create overlapping request queues. */
-    function openMany(keywords) {
+    function openMany(keywords, range = null) {
         if (batchPromise) return batchPromise;
         const unique = window.NewsSearchBatch.normalizeKeywords(keywords);
         if (!unique.length) return Promise.resolve();
@@ -365,29 +432,39 @@
         document.dispatchEvent(new CustomEvent('news:batch-state', { detail: { running: true } }));
         const panels = unique.map(keyword => { rememberKeyword(keyword); return ensureSearchPanel(keyword); });
         batchPanels = new Set(panels);
-        switchTab(panels[0].id);
+        if (!range) switchTab(panels[0].id);
+        else switchTab('homeTab');
         batchPromise = (async () => {
             try {
                 const result = await window.NewsSearchBatch.runBatch(unique, async (_, index) => {
                     const panel = panels[index];
                     if (!panel.isConnected) return 'cancelled';
+                    if (range) {
+                        if (panel.dataset.requestKind && panel.dataset.requestKind !== 'notification') return 'failed';
+                        return window.NewsSearchCollection.collect(panel, range);
+                    }
                     if (panel.dataset.searchState === 'ready') return 'reused';
                     return loadInitial(panel);
                 }, updateBatchStatus);
                 failedKeywords = result.failed;
+                failedRange = range;
+                lastBatch = result;
                 return result;
             } finally {
                 batchPromise = null; batchRunning = false;
                 batchPanels.clear();
                 document.dispatchEvent(new CustomEvent('news:batch-state', { detail: { running: false } }));
                 document.querySelectorAll('.tab-pane[data-keyword]').forEach(panel => {
-                    if (panel.querySelector('.search-results-list') && panel.dataset.mode === 'latest') installSentinel(panel);
+                    if (panel.dataset.mode === 'latest' && !panel.dataset.requestKind && panel.dataset.failedRequest !== 'more') {
+                        installSentinel(panel);
+                    }
                 });
             }
         })();
         return batchPromise;
     }
-    window.NewsSearch = { beginRequest, replaceResults, disconnect, openSearch, openMany, latest: refreshLatest, resume: installSentinel };
+    window.NewsSearch = { beginRequest, finishRequest, replaceResults, disconnect, openSearch, openMany, initialError,
+        latest: refreshLatest, more: loadMore, onNotification: panel => refreshLatest(panel, true), resume: installSentinel };
 
     document.addEventListener('DOMContentLoaded', () => {
         document.body.classList.toggle('dark-mode', ui.read('theme') === 'dark');
@@ -401,7 +478,7 @@
             if (ui.readArray('navernews_recent_keywords').length) document.getElementById('recentKeywords').classList.add('show');
         });
         recentKeywords();
-        document.getElementById('retryFailedSearchesBtn').addEventListener('click', () => openMany(failedKeywords));
+        document.getElementById('retryFailedSearchesBtn').addEventListener('click', () => openMany(failedKeywords, failedRange));
         document.getElementById('dismissBatchStatusBtn').addEventListener('click', () => { document.getElementById('batchSearchStatus').hidden = true; });
         const filterButton = document.getElementById('advancedSearchToggleBtn');
         filterButton.addEventListener('click', () => {

@@ -174,8 +174,14 @@ test('확인이 완료되어도 이미 작성된 클리핑은 덮어쓰지 않�
     const f = fixture(), c = f.makeCard(), writes = [];
     const document = { getElementById: () => null, addEventListener() {} };
     const window = {
+        addEventListener() {}, removeEventListener() {},
+        ClippingDraft: require('../static/js/clipping_draft.js'),
+        localStorage: {
+            getItem() { return writes.at(-1) ?? '기존 편집 내용'; },
+            setItem(key, text) { writes.push(text); }
+        },
         NewsArticleTitles: f.checks, NewsMotion: { success() {} },
-        NewsUI: { read: () => '기존 편집 내용', write(key, text) { writes.push(text); return true; }, toast() {} },
+        NewsUI: { toast() {} },
         ClippingDocument: { emptyText: '', insertArticles(text, items) { return { added: 1, text: text + '\n' + items[0].title }; } }
     };
     vm.runInNewContext(fs.readFileSync(require.resolve('../static/js/clipping_service.js'), 'utf8'), { window, document });

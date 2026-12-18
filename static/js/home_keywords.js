@@ -32,6 +32,7 @@
         const ui = root.NewsUI;
         const list = document.getElementById('homeKeywordList');
         let keywords = readKeywords(ui.read(STORAGE_KEY, null), root.defaultSearchKeywords || []);
+        root.NewsSavedKeywords = { current: () => [...keywords] };
         let searching = false;
         const form = document.getElementById('homeKeywordForm');
         const input = document.getElementById('homeKeywordInput');

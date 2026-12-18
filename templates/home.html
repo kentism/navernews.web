@@ -21,4 +21,12 @@
             <ul id="homeRecentKeywords" class="home-recent-list"></ul>
         </section>
     </div>
+    {% include 'search_plan.html' %}
+    <section id="searchOverview" class="search-overview" aria-labelledby="overviewTitle" hidden>
+        <div class="subsection-heading">
+            <h3 id="overviewTitle">열린 탭 조회 현황</h3>
+            <span class="muted-count" id="overviewSummary" role="status"></span>
+        </div>
+        <ul id="overviewRows"></ul>
+    </section>
 </section>

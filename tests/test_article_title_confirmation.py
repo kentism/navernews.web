@@ -5,7 +5,6 @@ from unittest.mock import AsyncMock, patch
 from bs4 import BeautifulSoup
 from fastapi.testclient import TestClient
 
-from app_config import APP_ACCESS_KEY
 from main import app
 from services.article_title_confirmation import (
     TOKEN_TTL, TitleConfirmationService, issue_confirmation, verify_confirmation,
@@ -124,6 +123,8 @@ class ConfirmationServiceTests(unittest.IsolatedAsyncioTestCase):
 
 class ConfirmationRouteTests(unittest.TestCase):
     def setUp(self):
+        self.enterContext(patch('routers.auth.APP_ACCESS_KEY', 'mock-article-key'))
+        self.addCleanup(app.state.sessions.clear)
         self.client = TestClient(app)
         self.token = issue_confirmation(article())['token']
 
@@ -131,7 +132,7 @@ class ConfirmationRouteTests(unittest.TestCase):
         self.client.close()
 
     def login(self):
-        self.client.cookies.set('access_token', APP_ACCESS_KEY)
+        self.client.post('/login', data={'password': 'mock-article-key'}, follow_redirects=False)
 
     def test_endpoint_requires_authentication_and_a_signed_capability(self):
         with patch.object(TitleConfirmationService, 'confirm', new=AsyncMock()) as confirm:
@@ -169,10 +170,45 @@ class ConfirmationRouteTests(unittest.TestCase):
         self.assertEqual(buttons[2]['data-title-token'], '')
         self.assertIn('제목이 잘린 경우', parsed.get_text())
         self.assertIn(SHORT, parsed.select_one('.news-title').get_text())
-        checkbox = parsed.select_one('[data-use-confirmed-title]')
+        self.assertFalse(parsed.select('[data-title-result], .clip-popup-menu, .news-card [onclick]'))
+        home = BeautifulSoup(self.client.get('/').text, 'html.parser')
+        checkbox = home.select_one('#titleResultTemplate [data-use-confirmed-title]')
         self.assertFalse(checkbox.has_attr('checked'))
-        self.assertTrue(parsed.select_one('[data-title-result]').has_attr('hidden'))
-        self.assertEqual(parsed.select_one('.btn-clip-trigger')['data-title'], SHORT)
+        self.assertTrue(home.select_one('[data-title-result]').has_attr('hidden'))
+        self.assertEqual(parsed.select_one('.news-card')['data-title'], SHORT)
         with patch('routers.search.collect_articles', new=AsyncMock(return_value=CollectionResult(items, 3, 0, 0, True, False))):
             period = self.client.post('/api/search/collect', data={'keyword': '방송', 'since': '2026-10-23'})
         self.assertEqual(len(BeautifulSoup(period.json()['html'], 'html.parser').select('[data-title-confirm]')), 3)
+
+    def test_large_period_preserves_order_signed_titles_and_all_counts(self):
+        self.login()
+        items = [article(title=f'K-콘텐츠 <img> {i}', originallink=f'{URL}&id={i}') for i in range(1000)]
+        result = CollectionResult(items, 1000, 0, 0, False, True)
+        with patch('routers.search.collect_articles', new=AsyncMock(return_value=result)) as collect:
+            response = self.client.post('/api/search/collect', data={
+                'keyword': 'K-콘텐츠 -광고', 'since': '2026-10-23', 'chunked': 'true'})
+        collect.assert_awaited_once()
+        self.assertEqual(response.headers['cache-control'], 'no-store')
+        data = response.json()
+        self.assertEqual(data['highlight_term'], 'K-콘텐츠')
+        self.assertTrue(data['limit_reached'])
+        self.assertEqual((data['checked_count'], data['article_count']), (1000, 1000))
+        parsed = BeautifulSoup(data['html'], 'html.parser')
+        cards = parsed.select('.news-card')
+        self.assertEqual(len(cards), 100)
+        self.assertFalse(parsed.select('img'))
+        remaining = data['remaining']
+        self.assertEqual([c['data-title'] for c in cards] + [i['title'] for i in remaining],
+                         [i.title for i in items])
+        for entry in (remaining[0], remaining[-1]):
+            verified = verify_confirmation(entry['confirmation']['token'])
+            self.assertEqual(verified.api_title, entry['title'])
+            self.assertEqual(verified.url, entry['originallink'])
+
+    def test_legacy_tab_receives_all_articles_as_html(self):
+        self.login()
+        result = CollectionResult([article()] * 101, 101, 0, 0, True, False)
+        with patch('routers.search.collect_articles', new=AsyncMock(return_value=result)):
+            response = self.client.post('/api/search/collect', data={'keyword': '방송', 'since': '2026-10-23'})
+        self.assertEqual(response.json()['html'].count('class="news-card"'), 101)
+        self.assertEqual(response.json()['remaining'], [])

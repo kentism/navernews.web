@@ -1,0 +1,33 @@
+<details class="search-plan" id="searchPlan">
+    <summary>여러 검색어 기간 조회{% if assistant_enabled %} · AI 검색식 작성{% endif %}</summary>
+    {% if assistant_enabled %}
+    <form id="planAssistant" class="plan-ai">
+        <label for="planPrompt">찾으려는 보도와 기간</label>
+        <input id="planPrompt" type="text" maxlength="1000" autocomplete="off" required placeholder="어제부터 오늘까지 과방위와 방송미디어통신위원회를 각각 찾아줘">
+        <p>요청문만 OpenAI로 보냅니다. 민감한 내용은 제외하세요. 검색식과 날짜를 확인한 뒤 직접 조회합니다.</p>
+        <button type="submit" class="btn" id="planSuggest">요청문 전송에 동의하고 검색식 작성</button>
+        <span id="planFeedback" role="status"></span>
+    </form>
+    {% endif %}
+    <form id="planForm">
+        <div class="plan-fields">
+            <div>
+                <div class="plan-heading">
+                    <label for="planKeywords">검색어 · 한 줄에 하나씩 최대 15개</label>
+                    <button class="btn-small" type="button" id="planSaved">저장 검색어 불러오기</button>
+                </div>
+                <textarea id="planKeywords" rows="4" maxlength="4600" required placeholder="과방위&#10;방송미디어통신위원회"></textarea>
+            </div>
+            <div class="plan-dates">
+                <label>시작일<input type="date" id="planSince" required></label>
+                <label>종료일<input type="date" id="planUntil" required></label>
+                <p>한국 시간 기준으로 종료일을 포함합니다.</p>
+            </div>
+        </div>
+        <div class="plan-submit">
+            <span id="planSize" role="status"></span>
+            <button class="btn btn-primary" type="submit" id="planRun" disabled>{{ icon('search') }}기간 조회 실행</button>
+        </div>
+        <p>같은 검색어의 열린 탭은 새 결과로 바뀝니다. 검색어별 최신 1,000건까지 확인합니다.</p>
+    </form>
+</details>

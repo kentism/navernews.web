@@ -4,6 +4,8 @@ from email.utils import parsedate_to_datetime
 
 from markupsafe import Markup, escape
 
+from utils.search_filters import parse_search_terms
+
 
 def time_ago(value):
     if not value:
@@ -35,7 +37,7 @@ def time_ago(value):
 
 
 def extract_highlight_keyword(keyword: str) -> str:
-    return re.sub(r'([+-][^\s"]+)|(\+"[^"]+")', " ", keyword).strip()
+    return parse_search_terms(keyword)[0]
 
 
 def highlight_keyword(text: str, keyword: str) -> Markup:

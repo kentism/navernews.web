@@ -2,8 +2,8 @@ import unittest
 from dataclasses import dataclass
 from datetime import datetime, timedelta, timezone
 
-from utils.search_filters import filter_news_items
-from utils.template_filters import extract_highlight_keyword, time_ago
+from utils.search_filters import filter_news_items, parse_search_terms
+from utils.template_filters import extract_highlight_keyword, highlight_keyword, time_ago
 
 
 @dataclass
@@ -14,6 +14,32 @@ class FakeNewsItem:
 
 
 class SearchFilterTests(unittest.TestCase):
+    def test_signs_inside_words_are_literal_in_search_and_highlighting(self):
+        for keyword in ("K-콘텐츠", "코로나19-백신", "C++", "A+B"):
+            with self.subTest(keyword=keyword):
+                items = [FakeNewsItem(keyword, "", "a"), FakeNewsItem("기타", "", "b")]
+                self.assertEqual(filter_news_items(keyword, items), items)
+                self.assertEqual(highlight_keyword(keyword, keyword), f"<mark>{keyword}</mark>")
+
+    def test_quoted_phrases_and_operator_boundaries_are_shared(self):
+        keyword = '+"방송 - 통신" "K-콘텐츠 + 정책" +심의 -재방송 -"광고 방송"'
+        self.assertEqual(parse_search_terms(keyword),
+                         ("K-콘텐츠 + 정책", ["방송 - 통신", "심의"], ["재방송", "광고 방송"]))
+        self.assertEqual(extract_highlight_keyword(keyword), "K-콘텐츠 + 정책")
+        items = [
+            FakeNewsItem("심의", "방송 - 통신", "a"),
+            FakeNewsItem("방송 - 통신 심의", "광고 방송", "b"),
+            FakeNewsItem("심의", "방송 - 통신 재방송", "c"),
+            FakeNewsItem("방송 - 통신", "", "d"),
+        ]
+        self.assertEqual(filter_news_items(keyword, items), items[:1])
+
+    def test_hyphen_inside_filter_is_part_of_the_term(self):
+        self.assertEqual(parse_search_terms('과방위 +K-콘텐츠 -AI-방송'),
+                         ("과방위", ["K-콘텐츠"], ["AI-방송"]))
+        self.assertEqual(parse_search_terms('방송 +"K-콘텐츠 -광고"'),
+                         ("방송", ["K-콘텐츠 -광고"], []))
+
     def test_include_filter_keeps_matching_items_only(self):
         items = [
             FakeNewsItem(title="유튜브 정책 변화", description="방송통신 기사", link="a"),

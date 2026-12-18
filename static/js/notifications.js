@@ -1,12 +1,19 @@
 (function () {
     'use strict';
     const ui = window.NewsUI;
-    const watched = new Set(ui.readArray('watchedKeywords'));
-    const clientId = ui.read('navernews_client_id') || `client_${crypto.randomUUID()}`;
-    ui.write('navernews_client_id', clientId);
+    const watchKey = 'watchedKeywords';
+    const watched = new Set(ui.readArray(watchKey));
+    let saved = JSON.stringify([...watched]);
+    let revision = 0;
+    const storedId = ui.read('navernews_client_id');
+    const clientId = storedId || `client_${crypto.randomUUID()}`;
+    if (!storedId) ui.write('navernews_client_id', clientId);
     let stream = null;
     let retryTimer = null;
     let watchdog = null;
+    let checking = null;
+    let loginRequired = false;
+    let pageHidden = false;
     const recent = new Map();
 
     function syncVisibleWatchCheckboxes() {
@@ -32,26 +39,94 @@
         }
     }
     function render() {
-        ui.write('watchedKeywords', JSON.stringify([...watched]));
         syncVisibleWatchCheckboxes(); renderActiveAlerts();
     }
-    async function sync() {
-        await ui.request('/api/sync-watch', { method: 'POST', headers: { 'Content-Type': 'application/json' },
-            body: JSON.stringify({ client_id: clientId, keywords: [...watched] }) });
+    function replaceWatch(values) {
+        watched.clear();
+        for (const keyword of values) watched.add(keyword);
+        revision++;
+        render();
     }
-    function connect() {
+    function readChanges(removed = false) {
+        // Compare with the last successful write, not unsaved changes in this tab.
+        const value = ui.read(watchKey, removed ? '[]' : saved);
+        if (value === saved) return;
+        let values;
+        try { values = JSON.parse(value); } catch (_) { return; }
+        if (!Array.isArray(values) || !values.every(keyword => typeof keyword === 'string')) return;
+        saved = value;
+        replaceWatch(values);
+    }
+    function saveChanges() {
+        const value = JSON.stringify([...watched]);
+        if (value === saved) return;
+        if (ui.write(watchKey, value)) saved = value;
+        else ui.toast('알림 설정을 저장하지 못했습니다. 이 탭에만 변경 사항을 유지합니다.');
+    }
+    function disconnect() {
         clearTimeout(retryTimer);
         clearTimeout(watchdog);
         stream?.close();
-        if (!watched.size) { stream = null; return; }
-        stream = new EventSource(`/api/stream/notifications?client_id=${encodeURIComponent(clientId)}`);
+        stream = null;
+        checking?.abort();
+        checking = null;
+    }
+    function pauseIfExpired(error) {
+        if (error.status !== 401) return false;
+        loginRequired = true;
+        disconnect();
+        return true;
+    }
+    async function sync() {
+        try {
+            await ui.request('/api/sync-watch', { method: 'POST', headers: { 'Content-Type': 'application/json' },
+                body: JSON.stringify({ client_id: clientId, keywords: [...watched] }) });
+            loginRequired = false;
+        } catch (error) {
+            pauseIfExpired(error);
+            throw error;
+        }
+    }
+    async function checkSession(resume) {
+        if (checking || pageHidden || !watched.size) return;
+        const controller = checking = new AbortController();
+        const timeout = setTimeout(() => controller.abort(), 10000);
+        try {
+            await ui.request('/api/session', { cache: 'no-store', signal: controller.signal });
+            if (controller !== checking) return;
+            loginRequired = false;
+        } catch (error) {
+            if (controller !== checking || pauseIfExpired(error)) return;
+            resume = false;
+        } finally {
+            clearTimeout(timeout);
+            if (controller === checking) checking = null;
+        }
+        if (resume) connect();
+        else if (!loginRequired) retryTimer = setTimeout(connect, 10000);
+    }
+    function ensureConnection() {
+        if (!watched.size) disconnect();
+        else if (!stream && !checking && !loginRequired && !pageHidden) connect();
+    }
+    function connect() {
+        disconnect();
+        readChanges();
+        if (!watched.size || loginRequired || pageHidden) return;
+        const source = stream = new EventSource(`/api/stream/notifications?client_id=${encodeURIComponent(clientId)}`);
         const resetWatchdog = () => { clearTimeout(watchdog); watchdog = setTimeout(connect, 45000); };
-        stream.onopen = resetWatchdog;
-        stream.onmessage = event => {
+        source.onopen = resetWatchdog;
+        source.onmessage = event => {
+            if (source !== stream) return;
             resetWatchdog();
             if (event.data === 'ping') return;
-            if (event.data.startsWith('connected:')) { sync().catch(error => ui.toast(error.message)); return; }
-            const keyword = event.data.match(/^\[(.*?)\]/)?.[1];
+            if (event.data.startsWith('connected:')) {
+                readChanges();
+                if (!watched.size) { disconnect(); return; }
+                sync().catch(error => ui.toast(error.message));
+                return;
+            }
+            const keyword = event.data.match(/^\[(.*)\]/)?.[1];
             if (!keyword || !watched.has(keyword)) return;
             const now = Date.now();
             if (now - (recent.get(keyword) || 0) < 10000) return;
@@ -62,32 +137,43 @@
                 setTimeout(() => notification.close(), 8000);
             }
             document.querySelectorAll('.tab-pane[data-keyword]').forEach(panel => {
-                if (panel.dataset.keyword === keyword && panel.dataset.mode === 'latest') {
-                    window.refreshSearchTab(panel.id);
-                }
+                if (panel.dataset.keyword === keyword) window.NewsSearch.onNotification(panel);
             });
         };
-        stream.onerror = () => { clearTimeout(watchdog); stream?.close(); retryTimer = setTimeout(connect, 10000); };
+        source.onerror = () => {
+            if (source !== stream) return;
+            disconnect();
+            checkSession(false);
+        };
     }
-    async function changeWatch(keyword, enabled) {
-        const previous = watched.has(keyword);
-        if (enabled) watched.add(keyword); else watched.delete(keyword);
-        render();
+    async function updateWatch(values, message) {
+        const previous = [...watched];
+        replaceWatch(values);
+        const change = revision;
+        saveChanges();
         try {
             await sync();
-            connect();
-            ui.toast(`[${keyword}] 알림을 ${enabled ? '시작' : '중단'}했습니다.`);
+            if (message && revision === change) ui.toast(message);
         } catch (error) {
-            if (previous) watched.add(keyword); else watched.delete(keyword);
-            render(); ui.toast(error.message);
+            readChanges();
+            if (revision === change) {
+                replaceWatch(previous);
+                saveChanges();
+            }
+            ui.toast(error.message);
         }
+        ensureConnection();
+    }
+    function changeWatch(keyword, enabled) {
+        readChanges();
+        const next = new Set(watched);
+        if (enabled) next.add(keyword); else next.delete(keyword);
+        return updateWatch(next, `[${keyword}] 알림을 ${enabled ? '시작' : '중단'}했습니다.`);
     }
     window.clearAllAlerts = async function () {
+        readChanges();
         if (!watched.size || !confirm('모든 검색어 알림을 중단할까요?')) return;
-        const previous = [...watched];
-        watched.clear(); render();
-        try { await sync(); connect(); }
-        catch (error) { previous.forEach(keyword => watched.add(keyword)); render(); ui.toast(error.message); }
+        await updateWatch([]);
     };
     document.addEventListener('change', event => {
         if (!event.target.matches('.watch-checkbox')) return;
@@ -97,7 +183,21 @@
         changeWatch(event.target.dataset.keyword, event.target.checked);
     });
     document.addEventListener('DOMContentLoaded', () => { render(); connect(); });
-    window.addEventListener('pagehide', () => { clearTimeout(retryTimer); clearTimeout(watchdog); stream?.close(); });
+    window.addEventListener('storage', event => {
+        if (event.key !== watchKey && event.key !== null) return;
+        readChanges(event.newValue === null);
+        ensureConnection();
+    });
+    function resume() {
+        readChanges();
+        if (loginRequired) checkSession(true);
+        else ensureConnection();
+    }
+    window.addEventListener('focus', resume);
+    window.addEventListener('pagehide', () => { pageHidden = true; disconnect(); });
+    window.addEventListener('pageshow', event => {
+        if (event.persisted) { pageHidden = false; resume(); }
+    });
     window.renderActiveAlerts = renderActiveAlerts;
     window.syncVisibleWatchCheckboxes = syncVisibleWatchCheckboxes;
 }());

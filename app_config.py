@@ -19,7 +19,10 @@ CLIPPING_DB_PATH = Path(
     os.getenv("CLIPPING_DB_PATH", str(DATA_DIR / "clipping_prototype.sqlite3"))
 ).expanduser().resolve()
 
-APP_ACCESS_KEY = os.getenv("APP_ACCESS_KEY", "32195114")
+APP_ACCESS_KEY = os.getenv("APP_ACCESS_KEY", "")
+OPENAI_API_KEY = os.getenv("OPENAI_API_KEY", "").strip()
+OPENAI_MODEL = os.getenv("OPENAI_MODEL", "").strip()
+ASSISTANT_ENABLED = os.getenv("NEWS_AI_ENABLED", "0").strip() == "1" and bool(OPENAI_API_KEY and OPENAI_MODEL)
 DEFAULT_KEYWORDS = [
     keyword.strip()
     for keyword in os.getenv(
