@@ -28,6 +28,7 @@
     <!-- Styles -->
     <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}">
     <link rel="stylesheet" href="{{ url_for('static', path='css/search.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='css/work.css') }}">
 </head>
 
 <body>
@@ -37,7 +38,7 @@
     <div class="sticky-top-wrapper">
         <header class="header">
             <div class="header-content">
-                <h1>📰 뉴스 클리핑</h1>
+                <h1>뉴스 클리핑</h1>
                 <button class="btn-small" id="logoutBtn" type="button">로그아웃</button>
                 <button class="theme-btn" aria-label="테마 전환">🌙</button>
             </div>
@@ -45,8 +46,8 @@
             <!-- Search Box -->
             <div class="search-box">
                 <input type="text" id="keyword" placeholder="검색어 입력 (Enter)" autocomplete="off">
-                <button id="searchBtn">🔍</button>
-                <button id="advancedSearchToggleBtn" title="고급 검색" class="btn-icon">⚙️</button>
+                <button id="searchBtn">검색</button>
+                <button id="advancedSearchToggleBtn" title="고급 검색" class="btn-icon">조건</button>
                 
                 <div id="recentKeywords" class="recent-keywords-dropdown"></div>
 
@@ -69,17 +70,19 @@
             </div>
             <div class="alert-strip">
                 <button type="button" id="openInbox">새 기사 (0)</button>
+                <details id="health"><summary id="healthText">수신 상태 확인 중</summary>
                 <span id="streamStatus" role="status">알림 연결 중…</span>
                 <button type="button" id="notificationPermission">알림 권한 확인</button>
+                <div id="apiStatus" role="status">API 상태 확인 중…</div>
+                </details>
             </div>
-            <div id="apiStatus" role="status">API 상태 확인 중…</div>
         </header>
 
         <!-- Tab Navigation -->
         <div class="tabs-nav-wrapper">
             <div class="tabs-nav">
-                <button class="tab-btn active" data-tab="homeTab" id="homeTabBtn">🏠 홈</button>
-                <button class="tab-btn" data-tab="clippings" id="clippingsBtn">📁 클리핑 모음</button>
+                <button class="tab-btn active" data-tab="homeTab" id="homeTabBtn">업무 홈</button>
+                <button class="tab-btn" data-tab="clippings" id="clippingsBtn">클리핑 모음</button>
                 <button class="btn-icon" id="globalRefreshBtn" title="현재 탭 새로고침" style="display:none;">🔄</button>
             </div>
         </div>
@@ -133,6 +136,7 @@
     <script src="{{ url_for('static', path='js/search.js') }}"></script>
     <script src="{{ url_for('static', path='js/alerts.js') }}"></script>
     <script src="{{ url_for('static', path='js/main.js') }}"></script>
+    <script src="{{ url_for('static', path='js/work.js') }}"></script>
 </body>
 
 </html>

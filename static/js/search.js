@@ -188,6 +188,13 @@ function createSearchState(panel) {
         field.append(input);
         controls.append(field);
     }
+    controls.append(action('필터 초기화', () => {
+        state.filters = {};
+        controls.querySelectorAll('input,select').forEach(field => {
+            field.value = field.options?.[0]?.value === 'yes' ? 'no' : '';
+        });
+        renderSearches();
+    }));
     area.replaceChildren(element('h2','query-label',panel.dataset.keyword), state.watch, controls,
         element('small','','날짜(한국 시간)·언론사·읽음·클립 필터와 최신순 정렬은 받은 범위에만 적용됩니다.'),
         state.summary, state.list, state.notice, state.more);
@@ -226,6 +233,8 @@ function renderSearches() {
             card.readButton.textContent = card.read ? '안 읽음 표시' : '읽음 표시';
             card.classList.toggle('is-read', card.read);
             const clipped = Boolean(window.isClipped?.(card.dataset));
+            const trigger = card.querySelector('.btn-clip-trigger');
+            if (trigger) trigger.textContent = clipped ? '✓ 클립함' : '클립';
             card.hidden = !matchesFilters(card.dataset, state.filters, card.read, clipped);
             if (card.hidden) continue;
             if (local.has(group) || shown.has(group) && state.filters.duplicates !== 'yes') {
@@ -237,12 +246,14 @@ function renderSearches() {
             local.add(group);
             visible++;
         }
+        state.visible = visible;
         const {from, to} = state.filters;
         const counts = '원본 ' + state.received + ' / ' + state.total + '건 · 표시 ' + visible + '건 · 중복 제외 ' + duplicates + '건';
         state.summary.textContent = from && to && from > to ? '시작일과 종료일을 확인하세요.' :
             state.total === undefined ? '' : counts + (visible ? '' : state.received ?
                 ' · 받은 범위에 표시할 기사가 없습니다.' : ' · 검색 결과가 없습니다.');
     }
+    window.renderWork?.();
 }
 
 async function refreshSearchTab(id, refresh = true) {
@@ -261,7 +272,7 @@ async function loadPage(state, mode) {
     state.more.disabled = true;
     try {
         const fragment = await requestResults(state.panel.dataset.keyword, start,
-            mode === 'refresh' || mode === 'auto', signal);
+            mode === 'refresh', signal);
         if (signal.aborted || !state.panel.isConnected) return;
         const cards = [...fragment.querySelectorAll('.news-card')];
         const page = fragment.page;

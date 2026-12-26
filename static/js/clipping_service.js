@@ -25,6 +25,7 @@ function validateBackup(data) {
         (data.legacy !== null && typeof data.legacy !== 'string')) invalid();
     for (const [day, report] of Object.entries(data.days)) {
         if (!validDay(day) || !Array.isArray(report?.items) ||
+            (report.markdown != null && typeof report.markdown !== 'string') ||
             (report.manual !== null && typeof report.manual !== 'string')) invalid();
         const seen = new Set();
         for (const row of report.items) {
@@ -82,7 +83,7 @@ function createReports() {
                 aliases:(card.aliases || '').split(',').filter(Boolean), memo:''}));
             return true;
         },
-        edit: value => update(r => {r.manual = value;}),
+        edit: (value,markdown=null) => update(r => {r.manual = value; r.markdown = markdown;}),
         change: (i,values) => update(r => Object.assign(r.items[i],values)),
         remove: i => update(r => r.items.splice(i,1)),
         move(i,step) {
@@ -127,9 +128,9 @@ function reportError(error) {
 function modifyReport(action) {
     try {
         if (unsaved) throw new Error('저장되지 않은 편집 내용이 있습니다. 복사 후 새로고침해 주세요.');
-        const oldText = reports.text();
+        const oldText = reports.text(), oldMarkdown = reports.current().markdown;
         if (action() === false) return false;
-        if (window.clippingEditor && reports.text() !== oldText) updateEditor(reports.text());
+        if (window.clippingEditor && (reports.text() !== oldText || reports.current().markdown !== oldMarkdown)) updateEditor(reports.text());
         renderControls();
         document.dispatchEvent?.(new Event('clippings-changed'));
         return true;
@@ -137,7 +138,8 @@ function modifyReport(action) {
 }
 
 function clipArticleFromData(title, link, content, source, pubdate, originallink, button, category) {
-    const aliases = button?.closest('.news-card')?.dataset.aliases;
+    const card = button?.closest('.news-card');
+    const aliases = card?.groupIds ? [...card.groupIds].join(',') : card?.dataset.aliases;
     const added = modifyReport(() => reports.add({title, link, source, pubdate, originallink, aliases},category));
     if (added === false) window.showToast?.('이미 클리핑한 기사입니다.');
     if (added) window.showToast?.(reports.data.active + ' · ' + category + '에 저장했습니다.' +
@@ -160,10 +162,22 @@ window.toggleClipMenu = toggleClipMenu;
 // TOAST may normalize Markdown on initialization or setMarkdown. Persist only edits.
 let editorSnapshot;
 let settingMarkdown = false;
+function editorValue(text) {
+    return reports.current().markdown ?? text.replace(/&/g,'&amp;').replace(/</g,'&lt;')
+        .replace(/>/g,'&gt;').replace(/([\\*_`~\[\]|])/g,'\\$1');
+}
+
+function plainOutput(editor) {
+    if (!editor.getHTML) return editor.getMarkdown();
+    const body = safeFragment(editor.getHTML(),'editor');
+    for (const br of body.querySelectorAll('br')) br.replaceWith('\n');
+    return [...body.childNodes].map(node => node.textContent === '\n' ? '' : node.textContent).join('\n');
+}
+
 function updateEditor(text) {
     settingMarkdown = true;
     try {
-        window.clippingEditor.setMarkdown(text);
+        window.clippingEditor.setMarkdown(window.clippingEditor.getHTML ? editorValue(text) : text);
         editorSnapshot = window.clippingEditor.getMarkdown();
     } finally {
         settingMarkdown = false;
@@ -175,7 +189,7 @@ function saveEditorChange() {
     const text = window.clippingEditor.getMarkdown();
     if (text === editorSnapshot && !unsaved) return;
     try {
-        reports.edit(text);
+        reports.edit(plainOutput(window.clippingEditor), window.clippingEditor.getHTML ? text : null);
         editorSnapshot = text;
         unsaved = false;
         renderControls();
@@ -367,7 +381,7 @@ async function loadClippingsTab() {
             initialEditType: 'wysiwyg',
             previewStyle: 'vertical',
             theme: isDark ? 'dark' : '',
-            initialValue: savedText,
+            initialValue: editorValue(savedText),
             customHTMLSanitizer: sanitizeEditorHTML,
             linkAttributes: {target: '_blank', rel: 'noopener noreferrer'},
             toolbarItems: [
@@ -393,7 +407,7 @@ async function loadClippingsTab() {
         const copyBtn = document.getElementById('copyTextBtn');
         if (copyBtn) {
             copyBtn.addEventListener('click', () => {
-                const textToCopy = unsaved ? window.clippingEditor.getMarkdown() : reports.text();
+                const textToCopy = unsaved ? plainOutput(window.clippingEditor) : reports.text();
                 if (!textToCopy) return;
                 if (navigator.clipboard && window.isSecureContext) {
                     navigator.clipboard.writeText(textToCopy)

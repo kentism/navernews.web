@@ -1,12 +1,15 @@
-<section class="home-hero">
-    <div class="hero-content">
-        <h1>📰 뉴스 클리핑</h1>
-        <p class="hero-sub">뉴스 모니터링은 이제 서비스에 맡기고 업무에만 집중하세요.<br>
-            원하는 뉴스를 실시간으로 챙겨주고, 보고서 양식으로 깔끔하게 정리해드립니다.</p>
-        <div class="hero-actions">
-            <button class="btn-hero-cta">지금 시작하기</button>
-        </div>
+<section class="brief">
+    <div class="brief-heading">
+        <div><p id="workDate">보고 날짜</p><h2>언론 동향 보고서</h2></div>
+        <button class="btn-small" id="openReport">보고서 열기 →</button>
     </div>
+    <div id="workCounts"></div>
+    <div class="brief-heading">
+        <h3>열린 검색 탭</h3>
+        <button class="btn-small btn-hero-cta">새 검색</button>
+    </div>
+    <div id="workTabs"></div>
+    <p>제목과 네이버 제공 요약을 검색합니다. 수신한 범위에서만 최신순으로 정렬합니다.</p>
 </section>
 
 <section class="search-settings">
@@ -17,76 +20,18 @@
     <button class="btn-small" id="saveDefaults">순서와 검색어 저장</button>
 </section>
 
-<section class="home-features">
-    <h2>든든한 주요 기능</h2>
-    <div class="features-grid">
-        <div class="feature-card">
-            <div class="feature-icon">🔔</div>
-            <h3>실시간 알림</h3>
-            <p>앱이 열려 있으면 새 기사를 모아 보고 데스크톱 알림을 받을 수 있습니다.</p>
-        </div>
-        <div class="feature-card">
-            <div class="feature-icon">🔍</div>
-            <h3>꼼꼼한 필터링</h3>
-            <p>설정한 조건에 딱 맞는 기사만 쏙쏙 골라내어 보여드립니다.</p>
-        </div>
-        <div class="feature-card">
-            <div class="feature-icon">📋</div>
-            <h3>통합 관리자</h3>
-            <p>특정 검색어 알림을 한눈에 확인하고 언제든 자유롭게 관리하세요.</p>
-        </div>
-        <div class="feature-card">
-            <div class="feature-icon">🛡️</div>
-            <h3>안정적인 수신</h3>
-            <p>재연결 시 서버 보관 시간과 건수 안에서만 복구합니다.</p>
-        </div>
-        <div class="feature-card">
-            <div class="feature-icon">📜</div>
-            <h3>스마트 클리핑</h3>
-            <p>클릭 한 번으로 언론동향 보고 양식에 맞춰 자동 정리됩니다.</p>
-        </div>
-        <div class="feature-card">
-            <div class="feature-icon">📑</div>
-            <h3>맞춤형 탭 검색</h3>
-            <p>여러 주제를 동시에 띄워두고 효율적으로 뉴스를 검토하세요.</p>
-        </div>
-    </div>
-</section>
-
-<section class="home-howto">
-    <h2>시작하기</h2>
-    <ol class="howto-steps">
-        <li>
-            <strong>🔎 뉴스 검색</strong>
-            <p>상단 검색창에 키워드를 입력하세요. 검색어별로 전용 탭이 생성됩니다.</p>
-        </li>
-        <li>
-            <strong>🔔 알림 설정</strong>
-            <p>중요한 키워드는 <strong>실시간 알림 받기</strong>를 켜보세요. 상단의 확인 간격에 따라 새 기사를 알려드립니다.</p>
-        </li>
-        <li>
-            <strong>📌 기사 클립</strong>
-            <p>원하는 기사의 📌 버튼을 클릭하면 '클리핑 모음' 탭에 자동 정리됩니다.</p>
-        </li>
-    </ol>
-</section>
-
 <section class="home-faq">
     <h2>자주 묻는 질문</h2>
-    <details open>
+    <details>
         <summary><strong>🙋 창을 닫아두어도 알림이 오나요?</strong></summary>
         <p>앱을 닫으면 수신을 보장할 수 없습니다. 창을 열어 두고 데스크톱 알림 권한을 허용하세요.</p>
     </details>
-    <details open>
+    <details>
         <summary><strong>🙋 필터가 얼마나 정확한가요?</strong></summary>
         <p>고급 조건은 받은 기사의 제목과 요약에 적용됩니다. 날짜·언론사·읽음·클립 필터와 최신순 정렬은 이 탭에서 받은 범위에만 적용됩니다.</p>
     </details>
-    <details open>
+    <details>
         <summary><strong>🙋 네트워크가 불안정해서 연결이 끊기면 어쩌죠?</strong></summary>
         <p>연결이 끊기면 시스템이 자동으로 재연결을 시도하며, 상단에 표시된 복구 범위를 벗어난 기사는 검색 탭에서 새로고침해 확인하세요.</p>
     </details>
 </section>
-
-<footer class="home-footer">
-    <p>© 2026 kentism | For Internal Use Only | 해당 서비스는 Naver News API를 사용하여 실질적인 업무 효율을 위해 개발되었습니다.</p>
-</footer>

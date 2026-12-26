@@ -199,7 +199,11 @@ function switchTab(tabId) {
     const tabBtn = document.querySelector(`.tabs-nav [data-tab="${tabId}"]`);
     const panel = document.getElementById(tabId);
 
-    if (tabBtn) tabBtn.classList.add('active');
+    if (tabBtn) {
+        tabBtn.classList.add('active');
+        tabBtn.scrollIntoView({block:'nearest', inline:'nearest'});
+    }
+    window.scrollTo({top:0, behavior:'instant'});
     if (panel) {
         panel.classList.add('active');
         // Sync toggle state from registry
