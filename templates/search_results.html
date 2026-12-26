@@ -15,7 +15,7 @@
 
     {% for item in items %}
     <!-- Single News Card -->
-    <div class="news-card" data-title="{{ item.title | escape }}" data-link="{{ item.link }}"
+    <div class="news-card" data-article-id="{{ item.article_id }}" data-aliases="{{ item.aliases | join(',') }}" data-title="{{ item.title | escape }}" data-link="{{ item.link }}"
         data-source="{{ item.source }}" data-pubdate="{{ item.pubDate }}" data-originallink="{{ item.originallink }}"
         data-domain="{{ item.domain }}">
 

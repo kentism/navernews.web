@@ -1,0 +1,77 @@
+.alert-strip {
+    display: flex;
+    flex-wrap: wrap;
+    align-items: center;
+    gap: .5rem;
+    max-width: 1200px;
+    margin: .75rem auto 0;
+    font-size: .85rem;
+}
+.alert-strip button {
+    padding: .35rem .65rem;
+    border: 1px solid currentColor;
+    border-radius: 6px;
+    color: inherit;
+    background: transparent;
+    cursor: pointer;
+}
+.alert-strip button:disabled { cursor: default; }
+#streamStatus { flex: 1 1 240px; }
+.tabs-nav { overflow-x: auto; }
+#globalRefreshBtn { position: sticky; right: 0; background: var(--bg-color); }
+#keyword, .default-row input { min-width: 0; flex: 1; }
+.advanced-search-dropdown {
+    width: min(380px, 100%);
+    max-height: 60vh;
+    overflow: auto;
+}
+.advanced-search-body p, .search-settings p, .result-summary, .search-notice, .search-panel-content small {
+    font-size: .9rem;
+    color: var(--text-sub);
+    line-height: 1.6;
+}
+.advanced-search-body textarea, .default-row input, .search-filters input, .search-filters select {
+    border: 1px solid var(--border-color);
+    padding: .5rem;
+    border-radius: 6px;
+    background: var(--card-bg);
+    color: var(--text-main);
+    font: inherit;
+    max-width: 100%;
+}
+.search-settings, .inbox-card {
+    padding: 1.25rem;
+    margin: 1rem 0;
+    background: var(--card-bg);
+    border: 1px solid var(--border-color);
+    border-radius: 12px;
+}
+.inbox-card a { display: block; color: var(--text-main); margin-top: .5rem; }
+.default-row, .search-filters {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: .5rem;
+    margin: .75rem 0;
+}
+.search-filters label {
+    display: grid;
+    gap: .25rem;
+    font-size: .875rem;
+    max-width: 100%;
+}
+.query-label, .alert-item, .inbox-card { overflow-wrap: anywhere; }
+.query-label { font-size: 1.2rem; margin-bottom: .75rem; }
+.news-card.is-read .news-title { color: var(--text-sub); font-weight: 400; }
+.news-actions { flex-wrap: wrap; }
+.result-summary { margin: .5rem 0 1rem; }
+.search-notice { margin-bottom: .5rem; }
+@media (max-width: 600px) {
+    .sticky-top-wrapper { position: static; }
+    .header { padding: 12px; }
+    .header h1 { font-size: 18px; }
+    .tab-pane { padding: 8px; }
+    .default-row { gap: .25rem; }
+    .default-row .btn-small { padding: .5rem; }
+}
+.search-panel-content [hidden] { display: none; }
