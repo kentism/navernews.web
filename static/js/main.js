@@ -1,6 +1,6 @@
 /**
  * main.js
- * 
+ *
  * Core logic for the Naver News Web Application.
  * Handles search, tab management, infinite scrolling, and clipping (text-based).
  */
@@ -16,31 +16,15 @@ const RECENT_KEYWORDS_KEY = 'navernews_recent_keywords';
 let searchTabCounter = 0;
 const panelObservers = new Map(); // Stores IntersectionObservers for infinite scroll
 // Get or Create Persistent Client ID
-window.sseClientId = localStorage.getItem('navernews_client_id') || 
+window.sseClientId = localStorage.getItem('navernews_client_id') ||
                      'client_' + Math.random().toString(36).substr(2, 9) + Date.now().toString(36);
 localStorage.setItem('navernews_client_id', window.sseClientId);
-window.keywordWatchSet = new Set(JSON.parse(localStorage.getItem('watchedKeywords') || '[]'));
+window.keywordWatchSet = new Set(storedKeywords('watchedKeywords'));
 
 
 // ==============================================================================
 // 2. UTILITY FUNCTIONS
 // ==============================================================================
-
-/**
- * Escapes HTML characters to prevent XSS.
- */
-function escapeHtml(s) {
-    return String(s || '').replace(/[&<>"']/g, c => ({
-        '&': '&amp;', '<': '&lt;', '>': '&gt;', '"': '&quot;', "'": '&#39;'
-    }[c]));
-}
-
-/**
- * Escapes attribute values.
- */
-function escapeAttr(s) {
-    return (s || '').replace(/"/g, '&quot;').replace(/'/g, '&#39;');
-}
 
 /**
  * Displays a temporary toast message.
@@ -61,7 +45,6 @@ function showToast(message) {
     // Remove after 3 seconds
     setTimeout(() => toast.remove(), 3000);
 }
-// Expose to window for inline calls if necessary
 window.showToast = showToast;
 
 window.toggleKeywordWatch = async function(el) {
@@ -75,27 +58,21 @@ window.toggleKeywordWatch = async function(el) {
     formData.append('client_id', clientId);
 
     try {
-        const resp = await fetch(url, { method: 'POST', body: formData });
-        if (resp.ok) {
-            if (isChecked) {
-                window.keywordWatchSet.add(keyword);
-                showToast(`🔔 [${keyword}] 실시간 알림을 시작합니다.`);
-            } else {
-                window.keywordWatchSet.delete(keyword);
-                showToast(`🔕 [${keyword}] 실시간 알림을 중단합니다.`);
-            }
-            localStorage.setItem('watchedKeywords', JSON.stringify(Array.from(window.keywordWatchSet)));
-            
-            // 🔄 Update manager UI if it exists
-            renderActiveAlerts();
+        await apiRequest(url, { method: 'POST', body: formData });
+        if (isChecked) {
+            window.keywordWatchSet.add(keyword);
+            showToast(`🔔 [${keyword}] 실시간 알림을 시작합니다.`);
         } else {
-            console.error('Failed to update watch status:', resp.status);
-            showToast('알림 설정 실패');
-            el.checked = !isChecked;
+            window.keywordWatchSet.delete(keyword);
+            showToast(`🔕 [${keyword}] 실시간 알림을 중단합니다.`);
         }
-    } catch (e) {
-        console.error('Watch toggle error:', e);
-        showToast('알림 서버 통신 오류');
+        localStorage.setItem('watchedKeywords', JSON.stringify(Array.from(window.keywordWatchSet)));
+
+        // 🔄 Update manager UI if it exists
+        renderActiveAlerts();
+        refreshStatus();
+    } catch (error) {
+        showToast(error.message);
         el.checked = !isChecked;
     }
 };
@@ -107,19 +84,16 @@ function renderActiveAlerts() {
     const listContainer = document.getElementById('activeAlertList');
     if (!listContainer) return;
 
-    if (!window.keywordWatchSet || window.keywordWatchSet.size === 0) {
-        listContainer.innerHTML = '<p class="empty-msg">활성화된 알림이 없습니다.</p>';
-        return;
+    listContainer.replaceChildren();
+    if (!window.keywordWatchSet.size) {
+        listContainer.append(element('p', 'empty-msg', '활성화된 알림이 없습니다.'));
     }
-
-    listContainer.innerHTML = '';
     window.keywordWatchSet.forEach(keyword => {
-        const item = document.createElement('div');
-        item.className = 'alert-item';
-        item.innerHTML = `
-            <span>${escapeHtml(keyword)}</span>
-            <button class="btn-remove-alert" onclick="removeAlertFromManager('${escapeAttr(keyword)}')" title="알림 끄기">×</button>
-        `;
+        const item = element('div', 'alert-item');
+        const remove = element('button', 'btn-remove-alert', '×');
+        remove.title = '알림 끄기';
+        remove.addEventListener('click', () => removeAlertFromManager(keyword));
+        item.append(element('span', '', keyword), remove);
         listContainer.appendChild(item);
     });
 }
@@ -130,18 +104,16 @@ function renderActiveAlerts() {
 window.removeAlertFromManager = async function(keyword) {
     if (!confirm(`[${keyword}] 알림을 중단하시겠습니까?`)) return;
 
+    if (!await syncAlertsWithServer([...window.keywordWatchSet].filter(k => k !== keyword))) return;
     window.keywordWatchSet.delete(keyword);
     localStorage.setItem('watchedKeywords', JSON.stringify(Array.from(window.keywordWatchSet)));
 
-    // Sync with server (Absolute Sync)
-    syncAlertsWithServer();
-
     // Update UI
     renderActiveAlerts();
-    
+
     // Sync any visible checkboxes in search tabs
-    document.querySelectorAll(`.watch-checkbox[data-keyword="${keyword}"]`).forEach(cb => {
-        cb.checked = false;
+    document.querySelectorAll('.watch-checkbox').forEach(cb => {
+        if (cb.dataset.keyword === keyword) cb.checked = false;
     });
 
     showToast(`🔕 [${keyword}] 알림이 중단되었습니다.`);
@@ -154,11 +126,9 @@ async function clearAllAlerts() {
     if (window.keywordWatchSet.size === 0) return;
     if (!confirm('정말로 모든 실시간 알림을 초기화하시겠습니까?')) return;
 
+    if (!await syncAlertsWithServer([])) return;
     window.keywordWatchSet.clear();
     localStorage.setItem('watchedKeywords', JSON.stringify([]));
-
-    // Sync with server (Absolute Sync)
-    syncAlertsWithServer();
 
     // Update UI
     renderActiveAlerts();
@@ -174,27 +144,27 @@ async function clearAllAlerts() {
 /**
  * Authoritative sync with server
  */
-function syncAlertsWithServer() {
-    const keywords = Array.from(window.keywordWatchSet || []);
-    fetch('/api/sync-watch', { 
-        method: 'POST', 
-        headers: { 'Content-Type': 'application/json' },
-        body: JSON.stringify({
-            client_id: window.sseClientId,
-            keywords: keywords
-        })
-    }).catch(e => console.error('Sync error:', e));
+async function syncAlertsWithServer(keywords = [...window.keywordWatchSet]) {
+    try {
+        await apiRequest('/api/sync-watch', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/json' },
+            body: JSON.stringify({ client_id: window.sseClientId, keywords })
+        });
+        refreshStatus();
+        return true;
+    } catch (error) {
+        showToast(error.message);
+        return false;
+    }
 }
-
-
 
 // ==============================================================================
 // 3. DATA MANAGEMENT (RECENT KEYWORDS)
 // ==============================================================================
 
 function getRecentKeywords() {
-    const data = localStorage.getItem(RECENT_KEYWORDS_KEY);
-    return data ? JSON.parse(data) : [];
+    return storedKeywords(RECENT_KEYWORDS_KEY).slice(0, 10);
 }
 
 function saveRecentKeyword(keyword) {
@@ -215,7 +185,6 @@ function deleteRecentKeyword(keyword, event) {
     localStorage.setItem(RECENT_KEYWORDS_KEY, JSON.stringify(keywords));
     renderRecentKeywords();
 }
-// Expose for onclick events in HTML
 window.deleteRecentKeyword = deleteRecentKeyword;
 
 function renderRecentKeywords() {
@@ -223,31 +192,24 @@ function renderRecentKeywords() {
     if (!container) return;
 
     const keywords = getRecentKeywords();
-    if (keywords.length === 0) {
-        container.innerHTML = `
-            <div class="recent-keywords-header">
-                <span>최근 검색어</span>
-            </div>
-            <div class="recent-keywords-empty">최근 검색어가 없습니다</div>
-        `;
+    const header = element('div', 'recent-keywords-header');
+    header.append(element('span', '', '최근 검색어'));
+    container.replaceChildren(header);
+    if (!keywords.length) {
+        container.append(element('div', 'recent-keywords-empty', '최근 검색어가 없습니다'));
         return;
     }
-
-    let html = `
-        <div class="recent-keywords-header">
-            <span>최근 검색어</span>
-            <button class="clear-all-btn" onclick="clearAllRecentKeywords(event)">모두 지우기</button>
-        </div>
-    `;
-    keywords.forEach(kw => {
-        html += `
-            <div class="recent-keyword-item" onclick="handleRecentKeywordClick('${escapeAttr(kw)}')">
-                <span>${escapeHtml(kw)}</span>
-                <span class="delete-btn" onclick="deleteRecentKeyword('${escapeAttr(kw)}', event)">×</span>
-            </div>
-        `;
-    });
-    container.innerHTML = html;
+    const clear = element('button', 'clear-all-btn', '모두 지우기');
+    clear.addEventListener('click', clearAllRecentKeywords);
+    header.append(clear);
+    for (const keyword of keywords) {
+        const row = element('div', 'recent-keyword-item');
+        row.addEventListener('click', () => handleRecentKeywordClick(keyword));
+        const remove = element('span', 'delete-btn', '×');
+        remove.addEventListener('click', event => deleteRecentKeyword(keyword, event));
+        row.append(element('span', '', keyword), remove);
+        container.append(row);
+    }
 }
 
 function handleRecentKeywordClick(keyword) {
@@ -280,35 +242,18 @@ window.clearAllRecentKeywords = clearAllRecentKeywords;
 // 4. UI COMPONENTS & TAB MANAGEMENT
 // ==============================================================================
 
-function getSkeletonHTML() {
-    return `
-    <div class="skeleton-card">
-        <div class="skeleton skeleton-title"></div>
-        <div class="skeleton skeleton-text"></div>
-        <div class="skeleton skeleton-text short"></div>
-    </div>
-    <div class="skeleton-card">
-        <div class="skeleton skeleton-title"></div>
-        <div class="skeleton skeleton-text"></div>
-        <div class="skeleton skeleton-text short"></div>
-    </div>
-    `;
+function showLoading(area) {
+    area.replaceChildren();
+    for (let i = 0; i < 2; i++) {
+        const card = element('div', 'skeleton-card');
+        for (const style of ['skeleton-title', 'skeleton-text', 'skeleton-text short']) {
+            card.append(element('div', 'skeleton ' + style));
+        }
+        area.append(card);
+    }
 }
 
-/**
- * Returns the inner HTML for a sentinel (loading indicator).
- */
-function getSentinelHTML(text = '결과를 불러오는 중...') {
-    return `
-        <div class="spinner"></div>
-        <span>${text}</span>
-    `;
-}
-
-/**
- * Creates a new search result tab.
- */
-function createSearchTab(keyword, htmlContent, start = 1, activate = true) {
+function createSearchTab(keyword, activate = true) {
     const id = 'search-' + (++searchTabCounter) + '-' + Date.now().toString(36);
 
     // 1. Create Tab Button
@@ -321,10 +266,10 @@ function createSearchTab(keyword, htmlContent, start = 1, activate = true) {
     const close = document.createElement('span');
     close.textContent = ' ×';
     close.style.marginLeft = '8px';
-    close.onclick = (e) => {
+    close.addEventListener('click', (e) => {
         e.stopPropagation();
         removeSearchTab(id);
-    };
+    });
     btn.appendChild(close);
 
     // Insert button before the refresh button
@@ -341,26 +286,14 @@ function createSearchTab(keyword, htmlContent, start = 1, activate = true) {
     panel.className = 'tab-pane';
     panel.id = id;
     panel.dataset.keyword = keyword;
-    panel.dataset.start = String(start);
-
-    panel.innerHTML = `<div class="search-panel-content">${htmlContent || getSkeletonHTML()}</div>`;
-
-    // Add Sentinel for Infinite Scroll
-    const sentinel = document.createElement('div');
-    sentinel.className = 'panel-sentinel';
-    sentinel.innerHTML = getSentinelHTML();
-
-    const innerDiv = panel.querySelector('.search-panel-content');
-    if (innerDiv) innerDiv.appendChild(sentinel);
-
+    panel.append(element('div', 'search-panel-content'));
     document.querySelector('.tabs-content').appendChild(panel);
 
     // Activate and Setup
     if (activate) {
         switchTab(id);
     }
-    setupInfiniteScrollForPanel(panel);
-    return id;
+    return panel;
 }
 
 function removeSearchTab(id) {
@@ -376,10 +309,12 @@ function removeSearchTab(id) {
             const formData = new FormData();
             formData.append('keyword', keyword);
             formData.append('client_id', window.sseClientId);
-            fetch('/api/unwatch', { method: 'POST', body: formData }).catch(() => {});
-            
-            if (window.keywordWatchSet) window.keywordWatchSet.delete(keyword);
-            localStorage.setItem('watchedKeywords', JSON.stringify(Array.from(window.keywordWatchSet || [])));
+            apiRequest('/api/unwatch', { method: 'POST', body: formData }).then(() => {
+                window.keywordWatchSet.delete(keyword);
+                localStorage.setItem('watchedKeywords', JSON.stringify([...window.keywordWatchSet]));
+                renderActiveAlerts();
+                refreshStatus();
+            }).catch(error => showToast(error.message));
         }
 
         // Clean up observer
@@ -399,46 +334,49 @@ function removeSearchTab(id) {
     }
 }
 
-async function refreshSearchTab(id) {
-    const panel = document.getElementById(id);
-    if (!panel) return;
-
-    const keyword = panel.dataset.keyword;
-    const contentArea = panel.querySelector('.search-panel-content');
-
-    if (contentArea) {
-        contentArea.innerHTML = getSkeletonHTML();
-        showToast(`'${keyword}' 검색 결과를 새로고침하는 중...`);
-    }
-
-    const fd = new FormData();
-    fd.append('keyword', keyword);
-    fd.append('start', 1);
-    fd.append('refresh', 'true');
-
+async function requestResults(keyword, start, refresh = false) {
+    const body = new FormData();
+    body.append('keyword', keyword);
+    body.append('start', start);
+    if (refresh) body.append('refresh', 'true');
     try {
-        const resp = await fetch('/search-results', { method: 'POST', body: fd });
-        if (!resp.ok) {
-            showToast('새로고침 실패: 서버 오류');
-            if (contentArea) contentArea.innerHTML = '<div class="empty-state"><p>새로고침에 실패했습니다.</p></div>';
-            return;
+        const response = await apiRequest('/search-results', {method: 'POST', body});
+        const results = safeFragment(await response.text(), 'search');
+        if (!results.querySelector('.news-card, .empty-state')) {
+            throw new Error(apiMessages.get('upstream'));
         }
-        const html = await resp.text();
+        return results;
+    } finally {
+        refreshStatus();
+    }
+}
 
-        if (contentArea) {
-            contentArea.innerHTML = html;
-            const sentinel = document.createElement('div');
-            sentinel.className = 'panel-sentinel';
-            sentinel.innerHTML = getSentinelHTML();
-            contentArea.appendChild(sentinel);
-        }
+async function refreshSearchTab(id, refresh = true) {
+    const panel = document.getElementById(id);
+    if (!panel || panel.dataset.loading) return;
+    panel.dataset.loading = 'true';
+    panelObservers.get(id)?.disconnect();
+    panelObservers.delete(id);
+    const area = panel.querySelector('.search-panel-content');
+    showLoading(area);
+    try {
+        const results = await requestResults(panel.dataset.keyword, 1, refresh);
+        if (!panel.isConnected) return;
+        area.replaceChildren(results);
+        const checkbox = area.querySelector('.watch-checkbox');
+        if (checkbox) checkbox.checked = window.keywordWatchSet.has(checkbox.dataset.keyword);
+        if (!area.querySelector('.news-card')) return;
+        const sentinel = element('div', 'panel-sentinel');
+        sentinel.append(element('div', 'spinner'), element('span', '', '결과를 불러오는 중...'));
+        area.append(sentinel);
         panel.dataset.start = '21';
         setupInfiniteScrollForPanel(panel);
-        showToast(`✅ '${keyword}' 검색 결과를 새로고침 완료했습니다.`);
-    } catch (e) {
-        console.error('새로고침 오류:', e);
-        showToast('❌ 새로고침 중 네트워크 오류가 발생했습니다.');
-        if (contentArea) contentArea.innerHTML = '<div class="empty-state"><p>네트워크 오류로 새로고침에 실패했습니다.</p></div>';
+    } catch (error) {
+        const message = '검색 실패 · ' + error.message;
+        area.replaceChildren(element('p', 'error-state', message));
+        showToast(message);
+    } finally {
+        delete panel.dataset.loading;
     }
 }
 
@@ -504,34 +442,20 @@ function setupInfiniteScrollForPanel(panel) {
             const keyword = panel.dataset.keyword;
             let start = parseInt(panel.dataset.start || '1', 10);
 
-            const fd = new FormData();
-            fd.append('keyword', keyword);
-            fd.append('start', start);
-
             try {
-                const resp = await fetch('/search-results', { method: 'POST', body: fd });
-                if (!resp.ok) {
-                    sentinel.innerHTML = '추가 로드 실패';
+                const results = await requestResults(keyword, start);
+                results.querySelector('.watch-toggle-container')?.remove();
+                if (!results.querySelector('.news-card')) {
+                    sentinel.textContent = '더 이상 결과가 없습니다';
                     observer.disconnect();
-                    loading = false;
                     return;
                 }
-                const html = await resp.text();
-                if (!html || html.trim().length === 0) {
-                    sentinel.innerHTML = '더 이상 결과가 없습니다';
-                    observer.disconnect();
-                    loading = false;
-                    return;
-                }
-
-                // Insert new items before the sentinel
-                sentinel.insertAdjacentHTML('beforebegin', html);
+                sentinel.before(results);
                 panel.dataset.start = String(start + 20);
                 loading = false;
-            } catch (err) {
-                sentinel.innerHTML = '네트워크 오류';
+            } catch (error) {
+                sentinel.textContent = '추가 검색 실패 · ' + error.message;
                 observer.disconnect();
-                loading = false;
             }
         }
     }, {
@@ -553,13 +477,13 @@ async function handleSearch() {
     if (!input) return;
 
     let keyword = input.value.trim();
-    
+
     // Aggregating advanced search fields
     const advInclude = document.getElementById('advInclude');
     const advExclude = document.getElementById('advExclude');
-    
+
     let isAdvancedUsed = false;
-    
+
     if (advInclude && advInclude.value.trim()) {
         keyword += ` +"${advInclude.value.trim()}"`;
         isAdvancedUsed = true;
@@ -596,45 +520,9 @@ async function handleSearch() {
     }
 
     // Create new tab
-    const newTabId = createSearchTab(keyword, null);
+    const panel = createSearchTab(keyword);
     input.value = '';
-
-    const fd = new FormData();
-    fd.append('keyword', keyword);
-    fd.append('start', 1);
-
-    try {
-        const resp = await fetch('/search-results', { method: 'POST', body: fd });
-        if (resp.ok) {
-            const html = await resp.text();
-            const panel = document.getElementById(newTabId);
-            if (panel) {
-                const contentArea = panel.querySelector('.search-panel-content');
-                if (contentArea) {
-                    contentArea.innerHTML = html;
-                    
-                    // Sync toggle state
-                    const checkbox = panel.querySelector('.watch-checkbox');
-                    if (checkbox && window.keywordWatchSet) {
-                        checkbox.checked = window.keywordWatchSet.has(checkbox.dataset.keyword);
-                    }
-
-                    const sentinel = document.createElement('div');
-                    sentinel.className = 'panel-sentinel';
-                    sentinel.innerHTML = getSentinelHTML();
-                    contentArea.appendChild(sentinel);
-                }
-                panel.dataset.start = '21';
-                setupInfiniteScrollForPanel(panel);
-            }
-        } else {
-            showToast('검색 실패: ' + resp.status);
-            removeSearchTab(newTabId);
-        }
-    } catch (e) {
-        showToast('검색 요청 오류');
-        removeSearchTab(newTabId);
-    }
+    await refreshSearchTab(panel.id, false);
 }
 window.handleSearch = handleSearch;
 
@@ -647,6 +535,15 @@ window.handleSearch = handleSearch;
 // ==============================================================================
 
 document.addEventListener('DOMContentLoaded', () => {
+    document.getElementById('logoutBtn').addEventListener('click', logout);
+    document.querySelector('.theme-btn').addEventListener('click', () => window.toggleTheme());
+    document.querySelector('.btn-hero-cta')?.addEventListener('click', () => input.focus());
+    document.querySelector('.tabs-content').addEventListener('change', event => {
+        if (event.target.matches('.watch-checkbox')) toggleKeywordWatch(event.target);
+    });
+    refreshStatus();
+    setInterval(refreshStatus, 60000);
+
     // 1. Search Bar Event Listeners
     const searchBtn = document.getElementById('searchBtn');
     const input = document.getElementById('keyword');
@@ -679,12 +576,12 @@ document.addEventListener('DOMContentLoaded', () => {
             advancedPanel.classList.toggle('show');
             if (recentKeywords) recentKeywords.classList.remove('show');
         });
-        
+
         // Prevent clicks inside panel from closing the panel accidentally or bubbling up
         advancedPanel.addEventListener('click', (e) => {
             e.stopPropagation();
         });
-        
+
         // Listeners for advanced inputs enter key
         const advInclude = document.getElementById('advInclude');
         const advExclude = document.getElementById('advExclude');
@@ -727,18 +624,9 @@ document.addEventListener('DOMContentLoaded', () => {
     async function loadDefaultSearch() {
         const keywords = ['방송미디어통신심의위원회', '방송미디어통신위원회', '과방위'];
         for (const kw of keywords) {
-            const fd = new FormData();
-            fd.append('keyword', kw);
-            fd.append('start', 1);
-            try {
-                const resp = await fetch('/search-results', { method: 'POST', body: fd });
-                if (resp.ok) {
-                    const html = await resp.text();
-                    createSearchTab(kw, html, 21, false);
-                }
-            } catch (e) {
-                console.error('기본 검색 오류:', e);
-            }
+            if (sessionEnded) break;
+            if ([...document.querySelectorAll('.tab-pane')].some(p => p.dataset.keyword === kw)) continue;
+            await refreshSearchTab(createSearchTab(kw, false).id, false);
         }
     }
 
@@ -812,16 +700,16 @@ document.addEventListener('DOMContentLoaded', () => {
     // 7. SSE Notifications & Desktop Alerts
     function showBrowserNotification(message) {
         if (!("Notification" in window)) return;
-        
+
         if (Notification.permission === "granted") {
             const notification = new Notification("뉴스 클리핑 알림", {
                 body: message,
-                icon: '/static/img/logo.png' 
+                icon: '/static/img/logo.png'
             });
-            notification.onclick = function() {
+            notification.addEventListener('click', function() {
                 window.focus();
                 this.close();
-            };
+            });
         }
     }
 
@@ -829,6 +717,7 @@ document.addEventListener('DOMContentLoaded', () => {
     const RECENT_NOTIF_CACHE = new Set(); // To prevent duplicate toasts during catch-up
 
     function initSSE() {
+        if (sessionEnded) return;
         if (window.eventSource) {
             window.eventSource.close();
         }
@@ -836,7 +725,7 @@ document.addEventListener('DOMContentLoaded', () => {
         const url = `/api/stream/notifications?client_id=${encodeURIComponent(window.sseClientId)}`;
         const eventSource = new EventSource(url);
         window.eventSource = eventSource;
-        
+
         const resetWatchdog = () => {
             if (sseWatchdog) clearTimeout(sseWatchdog);
             sseWatchdog = setTimeout(() => {
@@ -860,7 +749,7 @@ document.addEventListener('DOMContentLoaded', () => {
                 if (event.data.startsWith('connected:')) {
                     const cid = event.data.split(':')[1];
                     console.log('SSE Connected as:', cid);
-                    
+
                     // 🔄 Absolute Sync: Send the ENTIRE current watch list to the server
                     // This ensures any ghost keywords are removed on the server side
                     if (window.keywordWatchSet) {
@@ -874,20 +763,20 @@ document.addEventListener('DOMContentLoaded', () => {
                 const match = event.data.match(/\[(.*?)\]/);
                 if (match && match[1]) {
                     const notifyKeyword = match[1];
-                    
+
                     // Only show notifications and refresh if the user HAS enabled alerts for this keyword
                     if (window.keywordWatchSet && window.keywordWatchSet.has(notifyKeyword)) {
-                        
+
                         // Prevent duplicate toasts (especially during catch-up)
                         const notifKey = `${notifyKeyword}:${event.data}`;
                         if (RECENT_NOTIF_CACHE.has(notifKey)) return;
-                        
+
                         RECENT_NOTIF_CACHE.add(notifKey);
                         setTimeout(() => RECENT_NOTIF_CACHE.delete(notifKey), 10000); // 10s expiry
 
                         // 1. UI Toast
                         showToast('🔔 ' + event.data);
-                        
+
                         // 2. Browser Desktop Notification
                         showBrowserNotification(event.data);
 
@@ -907,7 +796,8 @@ document.addEventListener('DOMContentLoaded', () => {
             console.warn('SSE connection error, will retry...', e);
             if (sseWatchdog) clearTimeout(sseWatchdog);
             eventSource.close();
-            setTimeout(initSSE, 5000); 
+            refreshStatus();
+            setTimeout(initSSE, 5000);
         };
     }
 

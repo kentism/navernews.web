@@ -1,22 +1,9 @@
 /**
  * clipping_service.js
- * 
- * Logic for categorized clipping, intelligent insertion, 
+ *
+ * Logic for categorized clipping, intelligent insertion,
  * and managing the clippings tab text area.
  */
-
-document.addEventListener('DOMContentLoaded', () => {
-    // Migration for v1.2: Rename '■ 기타 관련' to '■ 기타' in local storage
-    const storedText = localStorage.getItem('clippedTextContent');
-    if (storedText && storedText.includes('■ 기타 관련')) {
-        const updatedText = storedText.replace(/■ 기타 관련/g, '■ 기타');
-        localStorage.setItem('clippedTextContent', updatedText);
-        // If textArea is already on page (legacy fallback)
-        const textArea = document.getElementById('clippingTextArea');
-        if (textArea) textArea.value = updatedText;
-        if (window.clippingEditor) window.clippingEditor.setMarkdown(updatedText);
-    }
-});
 
 // Global reference to the editor instance
 window.clippingEditor = null;
@@ -28,10 +15,8 @@ const DEFAULT_CLIPPED_TEXT = '■ 위원회 관련\n\n■ 방송·통신 관련\
  * Clips an article to the text area, categorized by section.
  */
 function clipArticleFromData(title, link, content, source, pubDate, originalLink, btnEl, category) {
-    let currentText = window.clippingEditor 
-        ? window.clippingEditor.getMarkdown() 
-        : (localStorage.getItem('clippedTextContent') || DEFAULT_CLIPPED_TEXT);
-
+    let currentText = localStorage.getItem('clippedTextContent') ?? DEFAULT_CLIPPED_TEXT;
+    originalLink = safeUrl(originalLink) || safeUrl(link);
     // Format date: extract MM.DD. from pubDate
     let formattedDate = '';
     if (pubDate) {
@@ -89,7 +74,7 @@ function clipArticleFromData(title, link, content, source, pubDate, originalLink
     localStorage.setItem('clippedTextContent', currentText);
 
     if (window.clippingEditor) {
-        window.clippingEditor.setMarkdown(currentText);
+        updateEditor(currentText);
         // Optionally scroll to bottom but usually editor takes care of itself or requires explicit UI DOM manipulation
     } else {
         const textArea = document.getElementById('clippingTextArea');
@@ -128,9 +113,38 @@ function toggleClipMenu(btn) {
 }
 window.toggleClipMenu = toggleClipMenu;
 
-// Close menus when clicking outside
+// TOAST may normalize Markdown on initialization or setMarkdown. Persist only edits.
+let editorSnapshot;
+let settingMarkdown = false;
+function updateEditor(text) {
+    settingMarkdown = true;
+    try {
+        window.clippingEditor.setMarkdown(text);
+        editorSnapshot = window.clippingEditor.getMarkdown();
+    } finally {
+        settingMarkdown = false;
+    }
+}
+
+function saveEditorChange() {
+    if (settingMarkdown) return;
+    const text = window.clippingEditor.getMarkdown();
+    if (text === editorSnapshot) return;
+    localStorage.setItem('clippedTextContent', text);
+    editorSnapshot = text;
+}
+
+
 document.addEventListener('click', (e) => {
-    if (!e.target.closest('.clip-selector-wrapper')) {
+    const trigger = e.target.closest('.btn-clip-trigger');
+    if (trigger) return toggleClipMenu(trigger);
+    const choice = e.target.closest('.clip-popup-menu button[data-category]');
+    if (choice) {
+        const button = choice.closest('.clip-selector-wrapper').querySelector('.btn-clip-trigger');
+        const {title, link, source, pubdate, originallink} = button.dataset;
+        clipArticleFromData(title, link, '', source, pubdate, originallink, button, choice.dataset.category);
+        toggleClipMenu(button);
+    } else if (!e.target.closest('.clip-selector-wrapper')) {
         document.querySelectorAll('.clip-popup-menu.show').forEach(m => m.classList.remove('show'));
     }
 });
@@ -152,48 +166,61 @@ async function loadClippingsTab() {
     const hasContent = innerContainer.querySelector('#editor');
     if (hasContent && window.clippingEditor) return;
 
-    innerContainer.innerHTML = '<div class="loading-state">클리핑을 로드하는 중...</div>';
+    if (innerContainer.dataset.loading) return;
+    innerContainer.dataset.loading = 'true';
+    innerContainer.replaceChildren(element('div', 'loading-state', '클리핑을 로드하는 중...'));
 
     try {
-        const resp = await fetch('/clippings-tab');
+        const resp = await apiRequest('/clippings-tab');
         const html = await resp.text();
-        innerContainer.innerHTML = html;
+        innerContainer.replaceChildren(safeFragment(html, 'clippings'));
+        renderActiveAlerts();
+        document.getElementById('clearAllAlertsBtn')?.addEventListener('click', clearAllAlerts);
 
         const editorContainer = document.getElementById('editor');
-        if (editorContainer) {
-            const savedText = localStorage.getItem('clippedTextContent') || DEFAULT_CLIPPED_TEXT;
-            const isDark = document.body.classList.contains('dark-mode');
-            
-            // Fix container overflow so dropdowns aren't clipped
-            const wrapper = document.querySelector('.clipping-text-wrapper');
-            if (wrapper) wrapper.style.overflow = 'visible';
+        if (!editorContainer || !window.toastui?.Editor) {
+            throw new Error('편집기를 불러올 수 없습니다.');
+        }
+        const savedText = localStorage.getItem('clippedTextContent') ?? DEFAULT_CLIPPED_TEXT;
+        const isDark = document.body.classList.contains('dark-mode');
 
-            window.clippingEditor = new toastui.Editor({
-                el: editorContainer,
-                height: '600px',
-                initialEditType: 'wysiwyg',
-                previewStyle: 'vertical',
-                theme: isDark ? 'dark' : '',
-                initialValue: savedText,
-                toolbarItems: [
-                    ['heading', 'bold', 'italic', 'strike'],
-                    ['hr', 'quote'],
-                    ['ul', 'ol', 'task', 'indent', 'outdent'],
-                    ['table', 'image', 'link'],
-                    ['code', 'codeblock']
-                ],
-                events: {
-                    change: () => {
-                        localStorage.setItem('clippedTextContent', window.clippingEditor.getMarkdown());
-                    }
+        // Fix container overflow so dropdowns aren't clipped
+        const wrapper = document.querySelector('.clipping-text-wrapper');
+        if (wrapper) wrapper.style.overflow = 'visible';
+
+        window.clippingEditor = new toastui.Editor({
+            el: editorContainer,
+            height: '600px',
+            initialEditType: 'wysiwyg',
+            previewStyle: 'vertical',
+            theme: isDark ? 'dark' : '',
+            initialValue: savedText,
+            customHTMLSanitizer: sanitizeEditorHTML,
+            linkAttributes: {target: '_blank', rel: 'noopener noreferrer'},
+            toolbarItems: [
+                ['heading', 'bold', 'italic', 'strike'],
+                ['hr', 'quote'],
+                ['ul', 'ol', 'task', 'indent', 'outdent'],
+                ['table', 'image', 'link'],
+                ['code', 'codeblock']
+            ]
+        });
+        editorSnapshot = window.clippingEditor.getMarkdown();
+        window.clippingEditor.on('change', saveEditorChange);
+        for (const type of ['click', 'auxclick']) {
+            editorContainer.addEventListener(type, event => {
+                const link = event.target.closest('a');
+                if (link && !safeUrl(link.getAttribute('href'))) {
+                    event.preventDefault();
+                    event.stopImmediatePropagation();
                 }
-            });
+            }, true);
         }
 
         const copyBtn = document.getElementById('copyTextBtn');
         if (copyBtn) {
             copyBtn.addEventListener('click', () => {
-                const textToCopy = window.clippingEditor ? window.clippingEditor.getMarkdown() : '';
+                const textToCopy = localStorage.getItem('clippedTextContent') ?? DEFAULT_CLIPPED_TEXT;
                 if (!textToCopy) return;
                 if (navigator.clipboard && window.isSecureContext) {
                     navigator.clipboard.writeText(textToCopy)
@@ -223,21 +250,17 @@ async function loadClippingsTab() {
         if (clearBtn) {
             clearBtn.addEventListener('click', () => {
                 if (window.clippingEditor) {
-                    window.clippingEditor.setMarkdown(DEFAULT_CLIPPED_TEXT);
+                    updateEditor(DEFAULT_CLIPPED_TEXT);
                     localStorage.setItem('clippedTextContent', DEFAULT_CLIPPED_TEXT);
                     window.showToast('✨ 텍스트를 초기화했습니다.');
                 }
             });
         }
 
-        // Removed initResizeHandle() since TOAST UI has its own sizing logic
-    } catch (e) {
-        console.error('클리핑 탭 로드 실패:', e);
-        innerContainer.innerHTML = '<div class="error-state">클리핑 탭을 불러오는데 실패했습니다.</div>';
+    } catch (error) {
+        innerContainer.replaceChildren(element('div', 'error-state', '클리핑 탭 로드 실패 · ' + error.message));
+    } finally {
+        delete innerContainer.dataset.loading;
     }
 }
 window.loadClippingsTab = loadClippingsTab;
-
-/**
- * Legacy resize logic removed for TOAST UI Integration
- */
