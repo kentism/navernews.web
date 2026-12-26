@@ -38,3 +38,14 @@ jobs:
           push: true
           tags: ghcr.io/kentism/navernews-web:${{ github.sha }}
           labels: org.opencontainers.image.revision=${{ github.sha }}
+  compare:
+    runs-on: ubuntu-latest
+    permissions:
+      contents: read
+    steps:
+      - uses: actions/checkout@v4
+      - name: Compare deployed baseline and health fix with no network
+        run: |
+          bash tests/container-smoke.sh \
+            ghcr.io/kentism/navernews-web:01aaa656d6f2952f62a2c4d34a7423f7226d24ae \
+            ghcr.io/kentism/navernews-web:872fa101cf791aec104154ca19c2447ee79b18a9
