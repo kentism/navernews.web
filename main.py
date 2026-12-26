@@ -105,7 +105,7 @@ class Access:
             await send(message)
 
         try:
-            if path != "/login" and not path.startswith("/static/"):
+            if path not in ("/login", "/healthz") and not path.startswith("/static/"):
                 sid = request.cookies.get("session")
                 session = current(sid)
                 if not session:
@@ -127,6 +127,11 @@ app.add_middleware(Access)
 def cookie(response, name, value, ttl):
     response.set_cookie(name, value, max_age=ttl, httponly=True, samesite="strict",
                         secure=os.getenv("COOKIE_SECURE") != "0")
+
+
+@app.get("/healthz")
+async def health():
+    return {"status": "ok"}
 
 
 @app.get("/login")

@@ -19,6 +19,15 @@ class Baseline(unittest.TestCase):
         cls.client = TestClient(main.app, base_url="https://testserver", follow_redirects=False)
         cls.addClassCleanup(cls.client.close)
 
+    def test_koyeb_health(self):
+        with patch("httpx.AsyncClient.send", side_effect=AssertionError("offline")) as send:
+            response = self.client.get("/healthz")
+            self.assertEqual(response.status_code, 200)
+            self.assertEqual(response.json(), {"status": "ok"})
+            self.assertNotIn("set-cookie", response.headers)
+            self.assertEqual(self.client.get("/api/status").status_code, 401)
+            send.assert_not_called()
+
     def test_unauthenticated(self):
         with patch("httpx.AsyncClient.send", side_effect=AssertionError("offline")):
             for path in ("/api/search", "/search-results", "/api/watch",
