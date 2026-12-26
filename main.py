@@ -97,6 +97,11 @@ class Access:
                 started = True
                 message["headers"].append((b"cache-control", b"no-store"))
                 message["headers"].append((b"referrer-policy", b"no-referrer"))
+                if path in ("/login", "/logout") and "access_token" in request.cookies:
+                    expired = Response()
+                    expired.delete_cookie("access_token", path="/", httponly=True,
+                                          secure=os.getenv("COOKIE_SECURE") != "0", samesite="strict")
+                    message["headers"].append((b"set-cookie", expired.headers["set-cookie"].encode("ascii")))
             await send(message)
 
         try:

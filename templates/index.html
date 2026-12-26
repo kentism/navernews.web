@@ -4,7 +4,7 @@
 <head>
     <meta charset="UTF-8">
     <meta http-equiv="Content-Security-Policy"
-        content="script-src 'self' https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self'">
+        content="script-src 'self' https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <meta name="csrf-token" content="{{ csrf_token }}">
     <title>📰 뉴스 클리핑</title>
@@ -26,9 +26,9 @@
     <link rel="stylesheet" href="https://uicdn.toast.com/editor/latest/theme/toastui-editor-dark.min.css" />
 
     <!-- Styles -->
-    <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', path='css/search.css') }}">
-    <link rel="stylesheet" href="{{ url_for('static', path='css/work.css') }}">
+    <link rel="stylesheet" href="/static/css/style.css">
+    <link rel="stylesheet" href="/static/css/search.css">
+    <link rel="stylesheet" href="/static/css/work.css">
 </head>
 
 <body>
@@ -130,13 +130,13 @@
     <div id="toastContainer" class="toast-container"></div>
 
     <!-- Scripts -->
-    <script src="{{ url_for('static', path='js/security.js') }}"></script>
+    <script src="/static/js/security.js"></script>
     <script src="https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js"></script>
-    <script src="{{ url_for('static', path='js/clipping_service.js') }}"></script>
-    <script src="{{ url_for('static', path='js/search.js') }}"></script>
-    <script src="{{ url_for('static', path='js/alerts.js') }}"></script>
-    <script src="{{ url_for('static', path='js/main.js') }}"></script>
-    <script src="{{ url_for('static', path='js/work.js') }}"></script>
+    <script src="/static/js/clipping_service.js"></script>
+    <script src="/static/js/search.js"></script>
+    <script src="/static/js/alerts.js"></script>
+    <script src="/static/js/main.js"></script>
+    <script src="/static/js/work.js"></script>
 </body>
 
 </html>

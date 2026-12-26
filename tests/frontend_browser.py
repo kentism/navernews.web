@@ -32,8 +32,8 @@ class Browser(unittest.TestCase):
             result.render(keyword="둘", items=[dict(item, article_id="C", aliases=["B", "C"])]),
         ]
         sources = BeautifulSoup(index, "html.parser")
-        scripts = [tag["src"] for tag in sources.select("script[src]") if tag["src"].startswith("js/")]
-        css = [tag["href"] for tag in sources.select("link[href]") if tag["href"].startswith("css/")]
+        scripts = [tag["src"].removeprefix("/static/") for tag in sources.select('script[src^="/static/js/"]')]
+        css = [tag["href"].removeprefix("/static/") for tag in sources.select('link[href^="/static/css/"]')]
         style = "\n".join((ROOT / "static" / path).read_text(encoding="utf8") for path in css)
         code = "\n".join((ROOT / "static" / path).read_text(encoding="utf8") for path in scripts)
         html = """<!DOCTYPE html><meta charset="utf-8">
