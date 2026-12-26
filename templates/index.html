@@ -27,6 +27,7 @@
 
     <!-- Styles -->
     <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}">
+    <link rel="stylesheet" href="{{ url_for('static', path='css/search.css') }}">
 </head>
 
 <body>
@@ -53,16 +54,23 @@
                 <div id="advancedSearchPanel" class="advanced-search-dropdown">
                     <div class="advanced-search-header">고급 검색 (상세 필터)</div>
                     <div class="advanced-search-body">
+                        <p>한 줄에 한 구문씩 입력하세요. 공백과 따옴표는 그대로 검색합니다. 받은 기사의 제목과 요약에서 포함 구문은 모두, 제외 구문은 하나도 없는 기사만 표시합니다.</p>
                         <div class="form-group">
                             <label for="advInclude">반드시 포함할 단어 (+)</label>
-                            <input type="text" id="advInclude" placeholder="예: 유튜브">
+                            <textarea rows="2" id="advInclude" placeholder="예: 유튜브 정책"></textarea>
                         </div>
                         <div class="form-group">
                             <label for="advExclude">제외할 단어 (-)</label>
-                            <input type="text" id="advExclude" placeholder="예: 나무위키">
+                            <textarea rows="2" id="advExclude" placeholder="예: 나무위키"></textarea>
                         </div>
+                        <button type="button" id="applySearch">조건으로 검색</button>
                     </div>
                 </div>
+            </div>
+            <div class="alert-strip">
+                <button type="button" id="openInbox">새 기사 (0)</button>
+                <span id="streamStatus" role="status">알림 연결 중…</span>
+                <button type="button" id="notificationPermission">알림 권한 확인</button>
             </div>
             <div id="apiStatus" role="status">API 상태 확인 중…</div>
         </header>
@@ -84,6 +92,12 @@
 
         <!-- Tab Contents -->
         <div class="tabs-content">
+            <section class="tab-pane" id="inbox">
+                <h2>새 기사와 알림 관리</h2>
+                <p>이 창에서 받은 최근 기사 100개입니다. 검색 탭을 닫아도 알림은 유지됩니다. 앱을 닫거나 연결이 오래 끊기면 수신을 보장할 수 없습니다.</p>
+                <div id="inboxWatches" class="active-alert-list"></div>
+                <div id="inboxItems"></div>
+            </section>
             <!-- Home Tab -->
             <div id="homeTab" class="tab-pane active">
                 {% include 'home.html' %}
@@ -116,6 +130,8 @@
     <script src="{{ url_for('static', path='js/security.js') }}"></script>
     <script src="https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js"></script>
     <script src="{{ url_for('static', path='js/clipping_service.js') }}"></script>
+    <script src="{{ url_for('static', path='js/search.js') }}"></script>
+    <script src="{{ url_for('static', path='js/alerts.js') }}"></script>
     <script src="{{ url_for('static', path='js/main.js') }}"></script>
 </body>
 

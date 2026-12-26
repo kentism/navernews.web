@@ -3,7 +3,7 @@ const assert = require('node:assert/strict');
 const fs = require('node:fs');
 const vm = require('node:vm');
 const read = file => fs.readFileSync(file, 'utf8');
-const scripts = ['security', 'clipping_service', 'main'].map(name => 'static/js/' + name + '.js');
+const scripts = ['security', 'clipping_service', 'search', 'alerts', 'main'].map(name => 'static/js/' + name + '.js');
 
 function app(stored = {}) {
     const listeners = [], writes = [], redirects = [], calls = [];

@@ -51,12 +51,15 @@ async function logout() {
     }
 }
 
+let statusVersion = 0;
 async function refreshStatus() {
+    const version = ++statusVersion;
     const status = document.getElementById('apiStatus');
     if (!status || sessionEnded) return;
     try {
         const response = await apiRequest('/api/status');
         const data = await response.json();
+        if (version !== statusVersion) return;
         const last = data.last_success ? new Date(data.last_success).toLocaleString('ko-KR') : '없음';
         status.textContent = [
             'API ' + (data.limited ? '제한 중' : '제한 없음'),
@@ -66,6 +69,7 @@ async function refreshStatus() {
             data.error && (apiMessages.get(data.error) || apiMessages.get('internal'))
         ].filter(Boolean).join(' · ');
     } catch (error) {
+        if (version !== statusVersion) return;
         status.textContent = 'API 상태 확인 실패 · ' + (error instanceof SyntaxError ? apiMessages.get('internal') : error.message);
     }
 }
@@ -103,7 +107,7 @@ const fragmentTags = new Set('div span button input label a h2 h3 p mark hr br'.
 const editorTags = new Set(('p div span br hr a strong b em i s del u pre code blockquote ul ol li ' +
     'h1 h2 h3 h4 h5 h6 table thead tbody tr th td img').split(' '));
 const fragmentAttributes = new Set(('class data-keyword data-category data-title data-link data-source ' +
-    'data-pubdate data-originallink data-domain').split(' '));
+    'data-pubdate data-originallink data-domain data-article-id data-aliases').split(' '));
 const clippingIds = new Set(['editor', 'alertManagerSection', 'activeAlertList', 'clearAllAlertsBtn', 'copyTextBtn', 'clearTextBtn']);
 
 function safeFragment(html, kind) {
