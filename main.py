@@ -1,9 +1,10 @@
 ﻿import asyncio
+import json
 import os
 import re
 import secrets
 import time
-from collections import deque
+from collections import OrderedDict, deque
 from contextlib import asynccontextmanager, suppress
 from dataclasses import dataclass
 from datetime import datetime, timezone
@@ -18,7 +19,7 @@ from fastapi.templating import Jinja2Templates
 from markupsafe import Markup, escape
 from pydantic import BaseModel
 
-from scraper import Failure, fetch_news, get_budget
+from scraper import Failure, fetch_news, get_budget, split_query
 
 
 @asynccontextmanager
@@ -150,6 +151,8 @@ async def login(request: Request, password: str = Form(""), csrf_token: str = Fo
     for key, queue in list(attempts.items()):
         if queue[-1] <= now - 60:
             del attempts[key]
+    if host not in attempts and len(attempts) >= 4096:
+        return error("rate_limit")
     recent = attempts.setdefault(host, deque())
     while recent and recent[0] <= now - 60:
         recent.popleft()
@@ -160,6 +163,9 @@ async def login(request: Request, password: str = Form(""), csrf_token: str = Fo
         recent.append(now)
         return error("unauthorized")
     attempts.pop(host, None)
+    prune()
+    if len(sessions) >= 4096:
+        return error("rate_limit")
     login_tokens.pop(nonce, None)
     sessions.pop(request.cookies.get("session"), None)
     sid = secrets.token_urlsafe()
@@ -173,6 +179,7 @@ async def login(request: Request, password: str = Form(""), csrf_token: str = Fo
 @app.post("/logout")
 async def logout(request: Request):
     sessions.pop(request.state.sid, None)
+    prune()
     response = Response(status_code=204)
     response.delete_cookie("session", secure=os.getenv("COOKIE_SECURE") != "0", httponly=True, samesite="strict")
     return response
@@ -254,20 +261,34 @@ def clean(value):
 @app.post("/search-results")
 async def search(request: Request, keyword: str = Form(...), start: int = Form(1), refresh: bool = Form(False)):
     keyword = clean(keyword)
+    split_query(keyword)
     page = await fetch_news(keyword, start=start, refresh=refresh)
     if request.url.path == "/api/search":
-        return {"items": [item.model_dump() for item in page.items], "total": page.total}
+        return {"items": [item.model_dump() for item in page.items], "total": page.total,
+                "raw_count": page.raw_count, "next_start": page.next_start, "has_more": page.has_more}
     return templates.TemplateResponse(request=request, name="search_results.html",
-                                      context={"items": page.items, "keyword": keyword, "start": start + 20})
+                                      headers={"X-Raw-Count": str(page.raw_count), "X-Total": str(page.total),
+                                               "X-Next-Start": str(page.next_start),
+                                               "X-Has-More": str(int(page.has_more))},
+                                      context={"items": page.items, "keyword": keyword, "start": page.next_start})
 
 
-# Scope each browser client ID to its authenticated session.
+# A client is one page within one authenticated session.
+REPLAY_SECONDS = 120
+REPLAY_LIMIT = 100
+MAX_CLIENTS = 512
+MAX_KEYWORDS = 512
+MAX_PER_PAGE = 64
+SEEN_LIMIT = 2048
+SEEN_SECONDS = 24 * 3600
+
 watchers = {}
 connections = {}
 last_seen = {}
-history = deque(maxlen=50)
+history = {}
 last_poll = {}
 latest = {}
+delivered = {}
 
 
 def active_keywords():
@@ -280,20 +301,103 @@ async def status():
     return get_budget().status(len(active_keywords()))
 
 
+def expire_ids(ids, now):
+    while ids and next(iter(ids.values())) <= now - SEEN_SECONDS:
+        ids.popitem(last=False)
+
+
+def remember(ids, aliases, now):
+    expire_ids(ids, now)
+    known = any(alias in ids for alias in aliases)
+    for alias in aliases:
+        ids[alias] = now
+        ids.move_to_end(alias)
+        if len(ids) > SEEN_LIMIT:
+            ids.popitem(last=False)
+    return known
+
+
+def enqueue(queue, event):
+    if queue.full():
+        queue.get_nowait()
+    queue.put_nowait(event)
+
+
 def prune():
     now = time.monotonic()
     for sid in list(sessions):
         current(sid)
+    for nonce, (_, deadline) in list(login_tokens.items()):
+        if deadline <= now:
+            del login_tokens[nonce]
+    for host, recent in list(attempts.items()):
+        if not recent or recent[-1] <= now - 60:
+            del attempts[host]
     for client, seen in list(last_seen.items()):
-        if not current(client[0]) or (client not in connections and now - seen >= 120):
+        if not current(client[0]) or now - seen >= REPLAY_SECONDS:
             last_seen.pop(client)
+            q = connections.pop(client, None)
+            if q:
+                enqueue(q, None)
+            history.pop(client, None)
+            delivered.pop(client, None)
             for clients in watchers.values():
                 clients.discard(client)
+            continue
+        events = history.get(client)
+        while events and events[0][0] <= now - REPLAY_SECONDS:
+            events.popleft()
+        if client in delivered:
+            expire_ids(delivered[client], now)
     for kw in list(watchers):
         if not watchers[kw]:
             watchers.pop(kw)
             last_poll.pop(kw, None)
             latest.pop(kw, None)
+        elif kw in latest:
+            expire_ids(latest[kw], now)
+
+
+def register(client):
+    if client not in last_seen and len(last_seen) >= MAX_CLIENTS:
+        raise Failure("rate_limit")
+    last_seen[client] = time.monotonic()
+
+
+def subscriptions(client):
+    return {kw for kw, clients in watchers.items() if client in clients}
+
+
+def set_watches(client, keywords):
+    prune()
+    if len(keywords) > MAX_PER_PAGE:
+        raise Failure("invalid_request")
+    for keyword in keywords:
+        split_query(keyword)
+    removed = subscriptions(client) - keywords
+    orphaned = {kw for kw in removed if watchers[kw] == {client}}
+    if len((watchers.keys() - orphaned) | keywords) > MAX_KEYWORDS:
+        raise Failure("rate_limit")
+    register(client)
+    for kw in removed:
+        watchers[kw].discard(client)
+    if removed and client in history:
+        history[client] = deque((entry for entry in history[client] if entry[1]["keyword"] in keywords),
+                                maxlen=REPLAY_LIMIT)
+    for kw in keywords:
+        watchers.setdefault(kw, set()).add(client)
+    prune()
+
+
+def notify(client, keyword, item, now):
+    if not current(client[0]) or remember(delivered.setdefault(client, OrderedDict()), item.aliases, now):
+        return
+    data = dict(type="article", event_id=secrets.token_hex(16), article_id=item.article_id,
+                keyword=keyword, timestamp=datetime.now(timezone.utc).isoformat(), item=item.model_dump())
+    entry = (now, data)
+    history.setdefault(client, deque(maxlen=REPLAY_LIMIT)).append(entry)
+    if client in connections:
+        enqueue(connections[client], entry)
 
 
 async def poll_once():
@@ -304,25 +408,25 @@ async def poll_once():
     state = get_budget().status(len(active))
     if state["error"]:
         return
-    for kw in sorted(active, key=lambda k: last_poll.get(k, -1)):
+    for kw in sorted(active, key=lambda k: (last_poll.get(k, -1), k)):
         if kw in last_poll and time.monotonic() - last_poll[kw] < state["interval_seconds"]:
             continue
-        if not any(c in connections and current(c[0]) for c in watchers.get(kw, ())):
+        clients = watchers.get(kw)
+        if not clients or not any(c in connections and current(c[0]) for c in clients):
             continue
         last_poll[kw] = time.monotonic()
         page = await fetch_news(kw)
-        if not page.items or kw not in watchers:
+        # Unwatch/re-watch may replace the subscription while this request is in flight.
+        if watchers.get(kw) is not clients:
             continue
-        link = page.items[0].link
-        previous = latest.get(kw)
-        latest[kw] = link
-        if previous and previous != link:
-            message = f"[{kw}] 관련 새로운 기사가 감지되었습니다."
-            history.append((time.monotonic(), kw, message))
-            for client in watchers[kw]:
-                q = connections.get(client)
-                if q and not q.full():
-                    q.put_nowait(message)
+        baseline = kw not in latest
+        ids = latest.setdefault(kw, OrderedDict())
+        now = time.monotonic()
+        for item in page.items:
+            if remember(ids, item.aliases, now) or baseline:
+                continue
+            for client in clients:
+                notify(client, kw, item, now)
 
 
 async def poll_naver_news_task():
@@ -336,48 +440,86 @@ async def poll_naver_news_task():
         await asyncio.sleep(5)
 
 
+def sse(data):
+    prefix = f"id: {data['event_id']}\n" if "event_id" in data else ""
+    return prefix + "data: " + json.dumps(data, ensure_ascii=False) + "\n\n"
+
+
+def authorized(client, entry):
+    ts, data = entry
+    return (time.monotonic() - ts < REPLAY_SECONDS
+            and client in watchers.get(data["keyword"], ())
+            and entry in history.get(client, ()))
+
+
 @app.get("/api/stream/notifications")
-async def sse_notifications(request: Request, client_id: str = ""):
+async def sse_notifications(request: Request, client_id: str = "", last_event_id: str = ""):
     client = (request.state.sid, clean(client_id))
+    cursor = request.headers.get("last-event-id") or last_event_id
+    prune()
+    register(client)
 
     async def events():
-        q = asyncio.Queue(maxsize=50)
-        connections[client] = q
-        now = last_seen[client] = time.monotonic()
+        if not current(client[0]) or client not in last_seen:
+            return
+        old = connections.get(client)
+        if old:
+            enqueue(old, None)
+        q = connections[client] = asyncio.Queue(maxsize=REPLAY_LIMIT)
+        replay = list(history.get(client, ()))
+        for i, (_, data) in enumerate(replay):
+            if data["event_id"] == cursor:
+                replay = replay[i + 1:]
+                break
+
+        def alive():
+            return connections.get(client) is q and current(client[0])
+
         try:
-            yield f"data: connected:{client[1]}\n\n"
-            for ts, kw, msg in list(history):
-                if current(client[0]) and client in watchers.get(kw, ()) and now - ts < 120:
-                    yield f"data: {msg}\n\n"
-            while current(client[0]) and connections.get(client) is q:
+            yield sse(dict(type="connected", replay_seconds=REPLAY_SECONDS, replay_limit=REPLAY_LIMIT))
+            for entry in replay:
+                if not alive():
+                    return
+                if authorized(client, entry):
+                    last_seen[client] = time.monotonic()
+                    yield sse(entry[1])
+            next_ping = time.monotonic() + 20
+            while alive():
                 try:
-                    message = await asyncio.wait_for(q.get(), timeout=30)
-                    event = f"data: {message}\n\n"
+                    entry = await asyncio.wait_for(q.get(), timeout=max(0, next_ping - time.monotonic()))
                 except asyncio.TimeoutError:
-                    event = ": ping\n\n"
-                if current(client[0]) and connections.get(client) is q:
-                    yield event
+                    if alive():
+                        last_seen[client] = time.monotonic()
+                        next_ping = last_seen[client] + 20
+                        yield sse(dict(type="ping"))
+                    continue
+                if entry is None or not alive():
+                    return
+                if authorized(client, entry):
+                    last_seen[client] = time.monotonic()
+                    yield sse(entry[1])
         finally:
             if connections.get(client) is q:
                 connections.pop(client)
                 last_seen[client] = time.monotonic()
 
-    return StreamingResponse(events(), media_type="text/event-stream")
+    return StreamingResponse(events(), media_type="text/event-stream", headers={"X-Accel-Buffering": "no"})
 
 
 @app.post("/api/watch")
 async def watch(request: Request, keyword: str = Form(...), client_id: str = Form(...)):
+    prune()
     client = (request.state.sid, clean(client_id))
     keyword = clean(keyword)
-    last_seen[client] = time.monotonic()
-    watchers.setdefault(keyword, set()).add(client)
+    set_watches(client, subscriptions(client) | {keyword})
     return {"status": "success", "keyword": keyword}
 
 
 @app.post("/api/unwatch")
 async def unwatch(request: Request, keyword: str = Form(...), client_id: str = Form(...)):
-    watchers.get(clean(keyword), set()).discard((request.state.sid, clean(client_id)))
     prune()
+    client = (request.state.sid, clean(client_id))
+    set_watches(client, subscriptions(client) - {clean(keyword)})
     return {"status": "success"}
 
 
@@ -390,10 +532,5 @@ class SyncWatchRequest(BaseModel):
 async def sync_watch(request: Request, data: SyncWatchRequest):
     client = (request.state.sid, clean(data.client_id))
     keywords = {clean(kw) for kw in data.keywords}
-    last_seen[client] = time.monotonic()
-    for clients in watchers.values():
-        clients.discard(client)
-    for kw in keywords:
-        watchers.setdefault(kw, set()).add(client)
-    prune()
+    set_watches(client, keywords)
     return {"status": "success", "count": len(keywords)}

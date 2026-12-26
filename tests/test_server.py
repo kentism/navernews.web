@@ -1,7 +1,9 @@
 ﻿"""Offline regression suite. All credentials, sessions and quota ledgers are fixtures."""
 import asyncio
+import json
 import os
 import secrets
+import time
 import unittest
 from unittest.mock import patch
 
@@ -102,7 +104,8 @@ class Security(Offline, unittest.TestCase):
         self.ledger()
         self.login()
         data = {"keyword": "offline"}
-        self.assertEqual(self.c.post("/api/search", data=data).json(), {"items": [], "total": 0})
+        self.assertEqual(self.c.post("/api/search", data=data).json(),
+                         dict(items=[], total=0, raw_count=0, next_start=0, has_more=False))
         self.assertIn("검색 결과가 없습니다", self.c.post("/search-results", data=data).text)
         self.assertEqual(self.c.post("/api/search", data=dict(data, start=182)).status_code, 400)
         self.send.return_value = httpx.Response(401, text="private detail")
@@ -177,18 +180,19 @@ class Integration(Offline, unittest.IsolatedAsyncioTestCase):
         self.addCleanup(self.main.sessions.pop, self.sid, None)
         self.client = (self.sid, "browser")
         for mapping in (self.main.watchers, self.main.connections, self.main.last_seen,
-                        self.main.latest, self.main.last_poll):
+                        self.main.latest, self.main.last_poll, self.main.history, self.main.delivered):
             self.addCleanup(mapping.clear)
         self.main.watchers["news"] = {self.client}
-        self.main.last_seen[self.client] = 0
+        self.main.last_seen[self.client] = time.monotonic()
         self.main.connections[self.client] = asyncio.Queue()
 
     async def test_revoked_stream(self):
         from fastapi import Request
-        request = Request({"type": "http", "state": {"sid": self.sid}})
+        request = Request({"type": "http", "headers": [], "state": {"sid": self.sid}})
         response = await self.main.sse_notifications(request, "browser")
         events = response.body_iterator
-        self.assertEqual(await anext(events), "data: connected:browser\n\n")
+        self.assertEqual(json.loads((await anext(events))[6:]),
+                         dict(type="connected", replay_seconds=120, replay_limit=100))
         self.main.sessions.pop(self.sid)
         with self.assertRaises(StopAsyncIteration):
             await anext(events)
@@ -205,11 +209,10 @@ class Integration(Offline, unittest.IsolatedAsyncioTestCase):
         self.limit.cache.clear()
         await self.main.poll_once()
         self.assertEqual(self.send.await_count, 2)
-        self.assertIn("[news]", self.main.connections[self.client].get_nowait())
+        self.assertEqual(self.main.connections[self.client].get_nowait()[1]["keyword"], "news")
         self.assertEqual((await self.main.status())["active_keywords"], 1)
 
     async def test_shared_exhaustion(self):
-        import time
         self.limit.db.executemany("INSERT INTO calls VALUES (?)", [(time.time() - 60,)] * 5000)
         self.limit.db.commit()
         await self.main.poll_once()

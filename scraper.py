@@ -1,6 +1,7 @@
 ﻿import asyncio
 import hashlib
 import html
+import json
 import math
 import os
 import re
@@ -11,7 +12,7 @@ from dataclasses import dataclass
 from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
 from pathlib import Path
-from urllib.parse import urlsplit
+from urllib.parse import parse_qsl, urlencode, urlsplit, urlunsplit
 
 import httpx
 from pydantic import BaseModel
@@ -53,6 +54,8 @@ DOMAIN_MAP = {
 }
 
 class NewsItem(BaseModel):
+    article_id: str
+    aliases: list[str]
     title: str
     link: str
     description: str
@@ -137,6 +140,72 @@ def get_budget():
 class Page:
     items: list[NewsItem]
     total: int
+    raw_count: int
+    next_start: int
+
+    @property
+    def has_more(self):
+        return self.next_start > 0
+
+
+def split_query(keyword):
+    """Read complete quoted JSON terms and legacy +/-words only at word boundaries."""
+    includes, excludes, base = [], [], []
+    decoder = json.JSONDecoder()
+    pos = 0
+    while pos < len(keyword):
+        if keyword[pos].isspace():
+            pos += 1
+            continue
+        end = pos
+        while end < len(keyword) and not keyword[end].isspace():
+            end += 1
+        token = keyword[pos:end]
+        if len(token) > 1 and token[0] in "+-":
+            term = token[1:]
+            if term.startswith('"'):
+                try:
+                    term, end = decoder.raw_decode(keyword, pos + 1)
+                    term.encode("utf-8")
+                except (ValueError, UnicodeError):
+                    raise Failure("invalid_request") from None
+                if end < len(keyword) and not keyword[end].isspace():
+                    raise Failure("invalid_request")
+            if not term.strip():
+                raise Failure("invalid_request")
+            (includes if token[0] == "+" else excludes).append(term.strip())
+        else:
+            base.append(token)
+        pos = end
+    query = " ".join(base or includes)
+    if not query:
+        raise Failure("invalid_request")
+    return query, includes, excludes
+
+
+def canonical_url(url):
+    """Canonicalize for identity only. Keep the validated source URL for navigation."""
+    parts = urlsplit(url)
+    host = parts.hostname.lower().rstrip(".")
+    query = parse_qsl(parts.query, keep_blank_values=True)
+    if host == "news.naver.com" or host.endswith(".news.naver.com"):
+        match = re.fullmatch(r"/(?:mnews/)?article/(\d+)/(\d+)/?", parts.path)
+        params = dict(query)
+        oid, aid = match.groups() if match else (params.get("oid", ""), params.get("aid", ""))
+        if oid.isdecimal() and aid.isdecimal():
+            return f"https://n.news.naver.com/article/{oid}/{aid}"
+    if ":" in host:
+        host = f"[{host}]"
+    if parts.port and (parts.scheme, parts.port) not in (("http", 80), ("https", 443)):
+        host += f":{parts.port}"
+    query = sorted((k, v) for k, v in query if not k.lower().startswith("utm_")
+                   and k.lower() not in {"fbclid", "gclid", "dclid", "msclkid", "nclick", "trackingcode"})
+    return urlunsplit((parts.scheme, host, parts.path or "/", urlencode(query), ""))
+
+
+def article_aliases(*urls):
+    return list(dict.fromkeys(hashlib.sha256(canonical_url(url).encode()).hexdigest()
+                              for url in urls if url))
 
 
 def safe_url(value):
@@ -160,15 +229,15 @@ def published(value):
         return datetime.min.replace(tzinfo=timezone.utc)
 
 
-def parse_page(data, keyword, display, legacy):
+def parse_page(data, keyword, display, legacy, start=1):
     rows = data["items"]
     if not isinstance(rows, list) or "errorCode" in data:
         raise ValueError
-    total = data.get("total", len(rows))
+    raw_count = min(display, len(rows))
+    total = data.get("total", start - 1 + raw_count)
     if type(total) is not int or total < 0:
         raise ValueError
-    includes = re.findall(r'\+"([^"]+)"', keyword) + re.findall(r'\+([^\s"]+)', keyword)
-    excludes = re.findall(r'-"([^"]+)"', keyword) + re.findall(r'-([^\s"]+)', keyword)
+    _, includes, excludes = split_query(keyword)
     items = []
     valid = 0
     for row in rows[:display]:
@@ -180,19 +249,24 @@ def parse_page(data, keyword, display, legacy):
         domain = urlsplit(original or link).hostname.removeprefix("www.")
         title, description = [html.unescape(re.sub(r"<[^>]*>", "", value))
                               for value in (row["title"], row.get("description", ""))]
-        text = (title + " " + description).lower()
-        if any(w.lower() not in text for w in includes) or any(w.lower() in text for w in excludes):
+        text = (title + " " + description).casefold()
+        if any(w.casefold() not in text for w in includes) or any(w.casefold() in text for w in excludes):
             continue
         raw = row.get("pubDate", "")
         dt = published(raw)
         formatted = raw if dt.year == 1 else f"{dt.year}년 {dt.month}월 {dt.day}일 {dt.hour}시 {dt.minute}분"
-        items.append(NewsItem(title=title, description=description, link=link, originallink=original,
+        aliases = article_aliases(link, original)
+        items.append(NewsItem(article_id=aliases[0], aliases=aliases,
+                              title=title, description=description, link=link, originallink=original,
                               source=row.get("source") or DOMAIN_MAP.get(domain, domain),
                               domain=domain, pubDate=raw, formatted_pubdate=formatted))
     if rows and not valid:
         raise ValueError
     items.sort(key=lambda item: published(item.pubDate), reverse=True)
-    return Page(items, total if legacy else min(total, 200))
+    total = total if legacy else min(total, 200)
+    following = start + raw_count
+    more = raw_count > 0 and following <= min(total, 1000 if legacy else 181)
+    return Page(items, total, raw_count, following if more else 0)
 
 
 async def request_page(ledger, keyword, start, display, mode):
@@ -200,7 +274,7 @@ async def request_page(ledger, keyword, start, display, mode):
                "X-Naver-Client-Secret": os.getenv("NAVER_CLIENT_SECRET")}
     if not all(v and v.strip() and v.isascii() and v.isprintable() for v in headers.values()):
         raise Failure("naver_auth")
-    params = dict(query=keyword, display=display, start=start)
+    params = dict(query=split_query(keyword)[0], display=display, start=start)
     if mode == "legacy":
         params["sort"] = "date"
     try:
@@ -222,7 +296,7 @@ async def request_page(ledger, keyword, start, display, mode):
     if res.status_code != 200:
         raise Failure("upstream")
     try:
-        return parse_page(res.json(), keyword, display, mode == "legacy")
+        return parse_page(res.json(), keyword, display, mode == "legacy", start)
     except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
         raise Failure("upstream") from None
 
@@ -262,6 +336,8 @@ async def fetch_news(keyword, start=1, display=20, refresh=False):
     if not refresh and cached and 0 <= now - cached[0] < TTL:
         return cached[1]
     if key not in ledger.pending:
+        if len(ledger.pending) >= 64:
+            raise Failure("rate_limit")
         if now < ledger.retry:
             raise Failure(ledger.error)
         ledger.pending[key] = asyncio.create_task(load_page(ledger, key))
