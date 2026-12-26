@@ -1,12 +1,20 @@
-import httpx
+﻿import asyncio
+import hashlib
 import html
-import re
+import math
 import os
-from urllib.parse import urlparse
+import re
+import sqlite3
+import time
+from collections import OrderedDict
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
-from bs4 import BeautifulSoup
-from pydantic import BaseModel
+from pathlib import Path
+from urllib.parse import urlsplit
 
+import httpx
+from pydantic import BaseModel
 # -- Domain Mapping --
 DOMAIN_MAP = {
     "joongang.joins.com": "중앙일보", "hani.co.kr": "한겨레", "yna.co.kr": "연합뉴스",
@@ -54,141 +62,207 @@ class NewsItem(BaseModel):
     domain: str = ""
     formatted_pubdate: str = ""
 
-async def get_naver_api_headers():
-    """Retrieves Naver API credentials from environment variables."""
-    client_id = os.getenv("NAVER_CLIENT_ID")
-    client_secret = os.getenv("NAVER_CLIENT_SECRET")
-    
-    if not client_id or not client_secret:
-        print("[ALERT] Naver API keys are missing in environment variables.")
-        
-    return {"X-Naver-Client-Id": client_id, "X-Naver-Client-Secret": client_secret}
 
-async def fetch_news(keyword: str, headers: dict, start: int = 1, display: int = 20):
-    """
-    Fetches news data from Naver Open API.
-    Handles HTML unescaping, date formatting, and source mapping.
-    """
-    url = "https://openapi.naver.com/v1/search/news.json"
-    params = {"query": keyword, "display": display, "start": start, "sort": "date"}
+CUTOFF = datetime(2027, 1, 25, 7, tzinfo=timezone.utc).timestamp()
+LIMIT = 5000
+TTL = 60
 
+
+def policy(now):
+    if os.getenv("NAVER_POLICY") == "legacy" and now < CUTOFF:
+        return "legacy"
+    return "new"
+
+
+class Failure(Exception):
+    def __init__(self, code):
+        super().__init__(code)
+        self.code = code
+
+
+class Budget:
+    """Serialize reservations across processes sharing this local SQLite file."""
+    def __init__(self, path):
+        self.db = sqlite3.connect(path, isolation_level="IMMEDIATE", check_same_thread=False)
+        self.db.execute("CREATE TABLE IF NOT EXISTS calls (at REAL)")
+        self.db.execute("CREATE INDEX IF NOT EXISTS by_time ON calls(at)")
+        self.cache = OrderedDict()
+        self.pending = {}
+        self.last_success = self.error = None
+        self.failures = self.retry = 0
+
+    def counts(self, now):
+        return tuple(self.db.execute("SELECT count(*) FROM calls WHERE at > ?", (now - span,)).fetchone()[0]
+                     for span in (86400, 1))
+
+    def reserve(self, now):
+        # No awaits between checking and committing, including across different keywords.
+        with self.db:
+            self.db.execute("DELETE FROM calls WHERE at <= ?", (now - 86400,))
+            used, recent = self.counts(now)
+            if used >= LIMIT:
+                raise Failure("quota")
+            if recent >= 20:
+                raise Failure("rate_limit")
+            self.db.execute("INSERT INTO calls VALUES (?)", (now,))
+
+    def status(self, active, now=None):
+        now = time.time() if now is None else now
+        used, recent = self.counts(now)
+        remaining = max(0, LIMIT - used)
+        error = "quota" if not remaining else "rate_limit" if recent >= 20 else (
+            self.error if now < self.retry else None)
+        # Pace until reservations start expiring. Keep 20% for interactive requests.
+        oldest = self.db.execute("SELECT min(at) FROM calls WHERE at > ?", (now - 86400,)).fetchone()[0]
+        horizon = 86400 if oldest is None else max(1, oldest + 86400 - now)
+        interval = max(120, math.ceil(86400 * active / (LIMIT * .8)),
+                       math.ceil(horizon * active / max(1, remaining * .8)))
+        return dict(used=used, remaining=remaining, limit=LIMIT, last_success=self.last_success,
+                    interval_seconds=interval, limited=error in ("quota", "rate_limit"),
+                    error=error, active_keywords=active, policy=policy(now))
+
+
+budget = None
+
+
+def get_budget():
+    global budget
+    if budget is None:
+        key = hashlib.sha256(os.getenv("NAVER_CLIENT_ID", "").encode()).hexdigest()
+        budget = Budget(Path.home() / f".naver-news-{key}.sqlite3")
+    return budget
+
+
+@dataclass
+class Page:
+    items: list[NewsItem]
+    total: int
+
+
+def safe_url(value):
+    if not isinstance(value, str) or re.search(r'[\s\x00-\x1f\x7f\\<>"\x27]', value):
+        return ""
     try:
-        async with httpx.AsyncClient(timeout=10) as client:
-            res = await client.get(url, headers=headers, params=params)
-            res.raise_for_status()
-            data = res.json()
-    except Exception as e:
-        print(f"[API Error] fetch_news: {e}")
-        return []
+        parts = urlsplit(value)
+        if (parts.scheme in ("http", "https") and parts.hostname and parts.username is None
+                and "%" not in parts.hostname and parts.port != 0):
+            return value
+    except ValueError:
+        pass
+    return ""
 
-    items = []
-    for item in data.get("items", []):
-        # Clean HTML tags from title/description
-        raw_title = item.get("title", "")
-        raw_desc = item.get("description", "")
-        clean_title = html.unescape(re.sub(r"<[^>]*>", "", raw_title))
-        clean_desc = html.unescape(re.sub(r"<[^>]*>", "", raw_desc))
-        
-        # Determine Source/Domain
-        origin = item.get("originallink") or item.get("link") or ""
-        source = item.get("source", "")
-        netloc = urlparse(origin).netloc or ""
-        domain = netloc.replace("www.", "")
-        
-        if not source:
-            source = DOMAIN_MAP.get(domain, domain)
 
-        # Format Date
-        raw_pub = item.get("pubDate", "")
-        formatted_pub = raw_pub
-        if raw_pub:
-            try:
-                dt = parsedate_to_datetime(raw_pub)
-                formatted_pub = f"{dt.year}년 {dt.month}월 {dt.day}일 {dt.hour}시 {dt.minute}분"
-            except:
-                pass
-        
-        items.append(NewsItem(
-            title=clean_title, 
-            link=item.get("link", ""), 
-            description=clean_desc,
-            originallink=item.get("originallink", ""), 
-            source=source,
-            pubDate=raw_pub, 
-            domain=domain, 
-            formatted_pubdate=formatted_pub
-        ))
+def published(value):
+    try:
+        dt = parsedate_to_datetime(value)
+        return dt if dt.tzinfo else dt.replace(tzinfo=timezone.utc)
+    except (ValueError, TypeError, OverflowError, IndexError):
+        return datetime.min.replace(tzinfo=timezone.utc)
 
-    # --- 🔍 Server-Side Strict Filtering (2nd layer) ---
-    # Extract includes and excludes from keyword
+
+def parse_page(data, keyword, display, legacy):
+    rows = data["items"]
+    if not isinstance(rows, list) or "errorCode" in data:
+        raise ValueError
+    total = data.get("total", len(rows))
+    if type(total) is not int or total < 0:
+        raise ValueError
     includes = re.findall(r'\+"([^"]+)"', keyword) + re.findall(r'\+([^\s"]+)', keyword)
-    excludes = re.findall(r'-([^\s"]+)', keyword)
-    
-    if not includes and not excludes:
-        return items
-        
-    filtered_items = []
-    for item in items:
-        # Check both title and description for matches
-        search_text = (item.title + " " + item.description).lower()
-        
-        # 🟢 Must Include ALL
-        all_included = True
-        for inc in includes:
-            if inc.lower() not in search_text:
-                all_included = False
-                break
-        
-        if not all_included:
+    excludes = re.findall(r'-"([^"]+)"', keyword) + re.findall(r'-([^\s"]+)', keyword)
+    items = []
+    valid = 0
+    for row in rows[:display]:
+        link = safe_url(row["link"])
+        if not link:
             continue
-            
-        # 🔴 Must NOT include ANY
-        contains_exclude = False
-        for ex in excludes:
-            if ex.lower() in search_text:
-                contains_exclude = True
-                break
-        
-        if contains_exclude:
+        valid += 1
+        original = safe_url(row.get("originallink"))
+        domain = urlsplit(original or link).hostname.removeprefix("www.")
+        title, description = [html.unescape(re.sub(r"<[^>]*>", "", value))
+                              for value in (row["title"], row.get("description", ""))]
+        text = (title + " " + description).lower()
+        if any(w.lower() not in text for w in includes) or any(w.lower() in text for w in excludes):
             continue
-            
-        filtered_items.append(item)
-        
-    return filtered_items
+        raw = row.get("pubDate", "")
+        dt = published(raw)
+        formatted = raw if dt.year == 1 else f"{dt.year}년 {dt.month}월 {dt.day}일 {dt.hour}시 {dt.minute}분"
+        items.append(NewsItem(title=title, description=description, link=link, originallink=original,
+                              source=row.get("source") or DOMAIN_MAP.get(domain, domain),
+                              domain=domain, pubDate=raw, formatted_pubdate=formatted))
+    if rows and not valid:
+        raise ValueError
+    items.sort(key=lambda item: published(item.pubDate), reverse=True)
+    return Page(items, total if legacy else min(total, 200))
 
-async def parse_article(url: str) -> str:
-    """
-    Crawls the target URL to extract the main article content.
-    Uses a heuristic approach with common class names/IDs.
-    """
+
+async def request_page(ledger, keyword, start, display, mode):
+    headers = {"X-Naver-Client-Id": os.getenv("NAVER_CLIENT_ID"),
+               "X-Naver-Client-Secret": os.getenv("NAVER_CLIENT_SECRET")}
+    if not all(v and v.strip() and v.isascii() and v.isprintable() for v in headers.values()):
+        raise Failure("naver_auth")
+    params = dict(query=keyword, display=display, start=start)
+    if mode == "legacy":
+        params["sort"] = "date"
     try:
-        async with httpx.AsyncClient(timeout=10, follow_redirects=True) as client:
-            response = await client.get(url)
-            html_content = response.text
-        
-        soup = BeautifulSoup(html_content, "html.parser")
-        
-        # List of common selectors for article bodies in Korean news sites
-        candidates = [
-            {"tag": "div", "class": "article_body"},
-            {"tag": "div", "class": "newsct_article"},
-            {"tag": "div", "class": "go_trans"},
-            {"tag": "article", "class": None},
-            {"tag": "div", "class": "article"},
-            {"tag": "div", "id": "articleBody"},
-        ]
-        
-        for c in candidates:
-            section = soup.find(c["tag"], class_=c["class"]) if c["class"] else soup.find(c["tag"])
-            if section:
-                text = section.get_text(" ", strip=True)
-                if len(text) > 50: return text
-        
-        # Fallback: Open Graph description
-        og_desc = soup.find("meta", property="og:description")
-        if og_desc: return og_desc.get("content", "")
-        
-        # Final Fallback: Raw text dump (truncated)
-        return soup.get_text(" ", strip=True)[:1000] + "..."
-    except Exception as e:
-        return f"Content extraction failed: {str(e)}"
+        async with httpx.AsyncClient(timeout=10, trust_env=False) as client:
+            if mode == "legacy" and policy(time.time()) != "legacy":
+                if display > 20 or start > 181:
+                    raise Failure("invalid_request")
+                params.pop("sort")
+                mode = "new"
+            ledger.reserve(time.time())
+            res = await client.get("https://openapi.naver.com/v1/search/news.json",
+                                   headers=headers, params=params)
+    except httpx.RequestError:
+        raise Failure("network") from None
+    if res.status_code in (401, 403):
+        raise Failure("naver_auth")
+    if res.status_code == 429:
+        raise Failure("rate_limit")
+    if res.status_code != 200:
+        raise Failure("upstream")
+    try:
+        return parse_page(res.json(), keyword, display, mode == "legacy")
+    except (ValueError, TypeError, AttributeError, KeyError, OverflowError):
+        raise Failure("upstream") from None
+
+
+async def load_page(ledger, key):
+    try:
+        page = await request_page(ledger, *key)
+    except Failure as exc:
+        if exc.code == "invalid_request":
+            raise
+        ledger.failures = min(8, ledger.failures + 1)
+        ledger.error = exc.code
+        ledger.retry = time.time() + min(300, 2 ** ledger.failures)
+        raise
+    else:
+        ledger.last_success = datetime.now(timezone.utc).isoformat()
+        ledger.error = None
+        ledger.failures = ledger.retry = 0
+        ledger.cache[key] = (time.time(), page)
+        ledger.cache.move_to_end(key)
+        if len(ledger.cache) > 256:
+            ledger.cache.popitem(last=False)
+        return page
+    finally:
+        ledger.pending.pop(key, None)
+
+
+async def fetch_news(keyword, start=1, display=20, refresh=False):
+    now = time.time()
+    mode = policy(now)
+    max_start, max_display = (181, 20) if mode == "new" else (1000, 100)
+    if not 1 <= start <= max_start or not 1 <= display <= max_display:
+        raise Failure("invalid_request")
+    ledger = get_budget()
+    key = (keyword, start, display, mode)
+    cached = ledger.cache.get(key)
+    if not refresh and cached and 0 <= now - cached[0] < TTL:
+        return cached[1]
+    if key not in ledger.pending:
+        if now < ledger.retry:
+            raise Failure(ledger.error)
+        ledger.pending[key] = asyncio.create_task(load_page(ledger, key))
+    return await asyncio.shield(ledger.pending[key])

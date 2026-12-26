@@ -1,62 +1,192 @@
-import httpx
-import html
+﻿import asyncio
 import os
 import re
-import uuid
-from uvicorn.middleware.proxy_headers import ProxyHeadersMiddleware
-from datetime import datetime, timezone 
-from typing import List
-from urllib.parse import urlparse
+import secrets
+import time
+from collections import deque
+from contextlib import asynccontextmanager, suppress
+from dataclasses import dataclass
+from datetime import datetime, timezone
 from email.utils import parsedate_to_datetime
+from pathlib import Path
 
-from fastapi import FastAPI, Request, Form, Depends, HTTPException, Cookie
-from fastapi.responses import HTMLResponse, JSONResponse, RedirectResponse, StreamingResponse
-from fastapi.templating import Jinja2Templates
+from fastapi import FastAPI, Form, Request
+from fastapi.exceptions import RequestValidationError
+from fastapi.responses import JSONResponse, RedirectResponse, Response, StreamingResponse
 from fastapi.staticfiles import StaticFiles
-from bs4 import BeautifulSoup
+from fastapi.templating import Jinja2Templates
+from markupsafe import Markup, escape
 from pydantic import BaseModel
-from markupsafe import Markup
-import asyncio
 
-# ==============================================================================
-# 1. CONFIGURATION & SETUP!
-# ==============================================================================
-
-# -- Path Configuration --
-# Resolve absolute paths to prevent errors in various deployment environments (e.g., Railway).
-BASE_DIR = os.path.dirname(os.path.abspath(__file__))
-static_dir = os.path.join(BASE_DIR, "static")
-templates_dir = os.path.join(BASE_DIR, "templates")
-
-# Verify essential directories exist
-if not os.path.exists(static_dir):
-    print(f"WARNING: Static directory not found at {static_dir}")
-
-# -- App Initialization --
-app = FastAPI()
-app.add_middleware(ProxyHeadersMiddleware, trusted_hosts=["*"])
-
-# -- Mount Static & Templates --
-app.mount("/static", StaticFiles(directory=static_dir), name="static")
-templates = Jinja2Templates(directory=templates_dir)
-
-# -- Access Configuration --
-# Shared password for the service. Ideally set via environment variable.
-APP_ACCESS_KEY = os.getenv("APP_ACCESS_KEY", "32195114")
-
-async def verify_access(request: Request):
-    """Dependency to check if the user has the correct access token in cookies."""
-    if request.url.path in ["/login", "/static/css/style.css"]:
-        return
-        
-    access_token = request.cookies.get("access_token")
-    if access_token != APP_ACCESS_KEY:
-        return RedirectResponse(url="/login", status_code=303)
+from scraper import Failure, fetch_news, get_budget
 
 
-# ==============================================================================
-# 2. TEMPLATE FILTERS
-# ==============================================================================
+@asynccontextmanager
+async def lifespan(app):
+    if not os.getenv("APP_ACCESS_KEY", "").strip():
+        raise RuntimeError("APP_ACCESS_KEY required")
+    task = asyncio.create_task(poll_naver_news_task())
+    try:
+        yield
+    finally:
+        task.cancel()
+        with suppress(asyncio.CancelledError):
+            await task
+
+
+app = FastAPI(lifespan=lifespan, docs_url=None, redoc_url=None, openapi_url=None)
+base = Path(__file__).resolve().parent
+app.mount("/static", StaticFiles(directory=base / "static"), name="static")
+templates = Jinja2Templates(directory=base / "templates")
+SESSION_TTL = 8 * 3600
+
+
+@dataclass
+class Session:
+    csrf: str
+    expires: float
+
+
+sessions = {}
+attempts = {}
+login_tokens = {}
+codes = {"unauthorized": 401, "csrf": 403, "invalid_request": 400, "rate_limit": 429,
+         "quota": 429, "network": 503, "naver_auth": 502, "upstream": 502, "internal": 500}
+
+
+def error(code):
+    return JSONResponse({"error": code}, status_code=codes[code])
+
+
+@app.exception_handler(RequestValidationError)
+async def invalid(request, exc):
+    return error("invalid_request")
+
+
+@app.exception_handler(Failure)
+async def failed(request, exc):
+    return error(exc.code)
+
+
+def current(sid):
+    session = sessions.get(sid)
+    if session and session.expires > time.monotonic():
+        return session
+    sessions.pop(sid, None)
+
+
+def matches(a, b):
+    return bool(a and b) and secrets.compare_digest(a.encode(), b.encode())
+
+
+class Access:
+    def __init__(self, app):
+        self.app = app
+
+    async def __call__(self, scope, receive, send):
+        if scope["type"] != "http":
+            return await self.app(scope, receive, send)
+        request = Request(scope)
+        path = scope["path"]
+        started = False
+
+        async def private_send(message):
+            nonlocal started
+            if message["type"] == "http.response.start":
+                started = True
+                message["headers"].append((b"cache-control", b"no-store"))
+                message["headers"].append((b"referrer-policy", b"no-referrer"))
+            await send(message)
+
+        try:
+            if path != "/login" and not path.startswith("/static/"):
+                sid = request.cookies.get("session")
+                session = current(sid)
+                if not session:
+                    result = RedirectResponse("/login", 303) if path == "/" else error("unauthorized")
+                    return await result(scope, receive, private_send)
+                if request.method == "POST" and not matches(session.csrf, request.headers.get("X-CSRF-Token")):
+                    return await error("csrf")(scope, receive, private_send)
+                request.state.sid = sid
+                request.state.session = session
+            await self.app(scope, receive, private_send)
+        except Exception:
+            if not started:
+                await error("internal")(scope, receive, private_send)
+
+
+app.add_middleware(Access)
+
+
+def cookie(response, name, value, ttl):
+    response.set_cookie(name, value, max_age=ttl, httponly=True, samesite="strict",
+                        secure=os.getenv("COOKIE_SECURE") != "0")
+
+
+@app.get("/login")
+async def login_page(request: Request):
+    now = time.monotonic()
+    for key, (_, deadline) in list(login_tokens.items()):
+        if deadline <= now:
+            login_tokens.pop(key)
+    if len(login_tokens) >= 4096:
+        login_tokens.pop(next(iter(login_tokens)))
+    nonce, token = secrets.token_urlsafe(), secrets.token_urlsafe()
+    login_tokens[nonce] = (token, now + 600)
+    response = templates.TemplateResponse(request=request, name="login.html",
+                                          context={"error": None, "csrf_token": token})
+    cookie(response, "login_nonce", nonce, 600)
+    return response
+
+
+@app.post("/login")
+async def login(request: Request, password: str = Form(""), csrf_token: str = Form("")):
+    nonce = request.cookies.get("login_nonce")
+    expected, deadline = login_tokens.get(nonce, ("", 0))
+    now = time.monotonic()
+    if deadline <= now or not matches(expected, csrf_token):
+        return error("csrf")
+    host = request.client.host if request.client else "unknown"
+    for key, queue in list(attempts.items()):
+        if queue[-1] <= now - 60:
+            del attempts[key]
+    recent = attempts.setdefault(host, deque())
+    while recent and recent[0] <= now - 60:
+        recent.popleft()
+    if len(recent) >= 5:
+        return error("rate_limit")
+    access = os.getenv("APP_ACCESS_KEY", "")
+    if not access.strip() or not matches(access, password):
+        recent.append(now)
+        return error("unauthorized")
+    attempts.pop(host, None)
+    login_tokens.pop(nonce, None)
+    sessions.pop(request.cookies.get("session"), None)
+    sid = secrets.token_urlsafe()
+    sessions[sid] = Session(secrets.token_urlsafe(), now + SESSION_TTL)
+    response = RedirectResponse("/", 303)
+    cookie(response, "session", sid, SESSION_TTL)
+    response.delete_cookie("login_nonce", secure=os.getenv("COOKIE_SECURE") != "0", httponly=True, samesite="strict")
+    return response
+
+
+@app.post("/logout")
+async def logout(request: Request):
+    sessions.pop(request.state.sid, None)
+    response = Response(status_code=204)
+    response.delete_cookie("session", secure=os.getenv("COOKIE_SECURE") != "0", httponly=True, samesite="strict")
+    return response
+
+
+@app.get("/")
+async def home(request: Request):
+    return templates.TemplateResponse(request=request, name="index.html",
+                                      context={"csrf_token": request.state.session.csrf})
+
+
+@app.get("/clippings-tab")
+async def clippings_tab(request: Request):
+    return templates.TemplateResponse(request=request, name="clippings_tab.html")
 
 def time_ago(value):
     """
@@ -71,7 +201,7 @@ def time_ago(value):
         if isinstance(value, str):
             try:
                 dt = parsedate_to_datetime(value)
-            except:
+            except (ValueError, TypeError, OverflowError, IndexError):
                 return value
         elif isinstance(value, datetime):
             dt = value
@@ -99,329 +229,171 @@ def time_ago(value):
             return f"{days}일 전"
         else:
             return dt.strftime("%Y-%m-%d")
-    except Exception as e:
-        print(f"[Filter Error] time_ago: {e}")
-        return value
+    except (ValueError, TypeError, OverflowError):
+        return ""
+
 
 def highlight_keyword(text, keyword):
-    """
-    Wraps occurrences of 'keyword' in the text with <mark> tags for highlighting.
-    Case-insensitive.
-    """
-    try:
-        if not keyword or not text:
-            return text
-        
-        pattern = re.compile(re.escape(keyword), re.IGNORECASE)
-        
-        def replace_func(match):
-            return f'<mark class="highlight">{match.group(0)}</mark>'
-        
-        highlighted = pattern.sub(replace_func, text)
-        return Markup(highlighted)
-    except Exception as e:
-        print(f"[Filter Error] highlight_keyword: {e}")
-        return text
-
-# Register filters
-templates.env.filters["time_ago"] = time_ago
-templates.env.filters["highlight"] = highlight_keyword
+    if not keyword or not text:
+        return escape(text or "")
+    parts = re.split(f"({re.escape(keyword)})", str(text), flags=re.IGNORECASE)
+    return Markup("").join(Markup('<mark class="highlight">{}</mark>').format(part)
+                           if i % 2 else escape(part) for i, part in enumerate(parts))
 
 
-# -- Scraper Logic Import --
-from scraper import NewsItem, fetch_news, parse_article, get_naver_api_headers
+templates.env.filters.update(time_ago=time_ago, highlight=highlight_keyword)
 
-# ==============================================================================
-# 3. CACHING & BACKGROUND POLLING (SSE)
-# ==============================================================================
 
-# In-Memory Cache for searches
-SEARCH_CACHE = {}
+def clean(value):
+    if not value or not value.strip() or len(value) > 512 or re.search(r"[\x00-\x1f\x7f]", value):
+        raise Failure("invalid_request")
+    return value.strip()
 
-# Registry for dynamic keyword watching: { "keyword": set(client_ids) }
-WATCH_REGISTRY = {}
-# Connection to Queue mapping: { client_id: asyncio.Queue }
-sse_connections = {}
-# Last activity timestamp per client: { client_id: float_timestamp }
-LAST_SEEN_CLIENTS = {}
-# Recent notification buffer: [ (timestamp, keyword, message) ]
-NOTIFICATION_HISTORY = []
 
-POLLING_INTERVAL = 30 # 30 seconds
+@app.post("/api/search")
+@app.post("/search-results")
+async def search(request: Request, keyword: str = Form(...), start: int = Form(1), refresh: bool = Form(False)):
+    keyword = clean(keyword)
+    page = await fetch_news(keyword, start=start, refresh=refresh)
+    if request.url.path == "/api/search":
+        return {"items": [item.model_dump() for item in page.items], "total": page.total}
+    return templates.TemplateResponse(request=request, name="search_results.html",
+                                      context={"items": page.items, "keyword": keyword, "start": start + 20})
+
+
+# Scope each browser client ID to its authenticated session.
+watchers = {}
+connections = {}
+last_seen = {}
+history = deque(maxlen=50)
+last_poll = {}
+latest = {}
+
+
+def active_keywords():
+    return {kw for kw, clients in watchers.items()
+            if any(c in connections and current(c[0]) for c in clients)}
+
+
+@app.get("/api/status")
+async def status():
+    return get_budget().status(len(active_keywords()))
+
+
+def prune():
+    now = time.monotonic()
+    for sid in list(sessions):
+        current(sid)
+    for client, seen in list(last_seen.items()):
+        if not current(client[0]) or (client not in connections and now - seen >= 120):
+            last_seen.pop(client)
+            for clients in watchers.values():
+                clients.discard(client)
+    for kw in list(watchers):
+        if not watchers[kw]:
+            watchers.pop(kw)
+            last_poll.pop(kw, None)
+            latest.pop(kw, None)
+
+
+async def poll_once():
+    prune()
+    active = active_keywords()
+    if not active:
+        return
+    state = get_budget().status(len(active))
+    if state["error"]:
+        return
+    for kw in sorted(active, key=lambda k: last_poll.get(k, -1)):
+        if kw in last_poll and time.monotonic() - last_poll[kw] < state["interval_seconds"]:
+            continue
+        if not any(c in connections and current(c[0]) for c in watchers.get(kw, ())):
+            continue
+        last_poll[kw] = time.monotonic()
+        page = await fetch_news(kw)
+        if not page.items or kw not in watchers:
+            continue
+        link = page.items[0].link
+        previous = latest.get(kw)
+        latest[kw] = link
+        if previous and previous != link:
+            message = f"[{kw}] 관련 새로운 기사가 감지되었습니다."
+            history.append((time.monotonic(), kw, message))
+            for client in watchers[kw]:
+                q = connections.get(client)
+                if q and not q.full():
+                    q.put_nowait(message)
+
 
 async def poll_naver_news_task():
-    """Background task to poll keywords that have active watchers."""
-    print(f"[Polling] Started dynamic background polling task every {POLLING_INTERVAL}s")
     while True:
         try:
-            active_keywords = list(WATCH_REGISTRY.keys())
-            if not active_keywords:
-                await asyncio.sleep(POLLING_INTERVAL)
-                continue
-            
-            headers = await get_naver_api_headers()
-            if not headers.get("X-Naver-Client-Id"):
-                await asyncio.sleep(POLLING_INTERVAL)
-                continue
+            await poll_once()
+        except Failure:
+            pass  # Shared backoff and status are maintained by the Naver client.
+        except Exception:
+            print("Polling failed (internal)")
+        await asyncio.sleep(5)
 
-            for keyword in active_keywords:
-                # 🛡️ Pruning Logic: Only poll if there's at least one online watcher
-                watcher_ids = WATCH_REGISTRY.get(keyword, set())
-                online_watchers = [cid for cid in watcher_ids if cid in sse_connections]
-                
-                if not online_watchers:
-                    # 🕒 Grace Period: Check if all watchers have been inactive for > 120s
-                    all_stale = True
-                    for cid in watcher_ids:
-                        last_seen = LAST_SEEN_CLIENTS.get(cid, 0)
-                        if (asyncio.get_event_loop().time() - last_seen) < 120:
-                            all_stale = False
-                            break
-                    
-                    if all_stale:
-                        print(f"[Polling] Pruning keyword with no active watchers for 120s: {keyword}")
-                        if keyword in WATCH_REGISTRY:
-                            del WATCH_REGISTRY[keyword]
-                    continue
-
-                # Fetch news only if we have active, potentially offline-reconnecting watchers
-                items = await fetch_news(keyword, headers=headers, start=1, display=20)
-                
-                if items:
-                    latest_link = items[0].link
-                    cache_key = f"{keyword}_1"
-                    cached_data = SEARCH_CACHE.get(cache_key)
-                    
-                    is_new = False
-                    if cached_data and len(cached_data) > 0:
-                        if latest_link != cached_data[0].link:
-                            is_new = True
-                    
-                    # Update Cache
-                    SEARCH_CACHE[cache_key] = items
-                    
-                    if is_new:
-                        current_time = asyncio.get_event_loop().time()
-                        print(f"[Polling] New article detected for: {keyword}")
-                        message = f"[{keyword}] 관련 새로운 기사가 감지되었습니다."
-                        
-                        # Store in history buffer (keep last 50)
-                        NOTIFICATION_HISTORY.append((current_time, keyword, message))
-                        if len(NOTIFICATION_HISTORY) > 50:
-                            NOTIFICATION_HISTORY.pop(0)
-                        
-                        # Notify only the clients watching THIS keyword
-                        for client_id in list(watcher_ids):
-                            q = sse_connections.get(client_id)
-                            if q:
-                                await q.put(message)
-                        
-        except Exception as e:
-            print(f"[Polling Error] {e}")
-            
-        await asyncio.sleep(POLLING_INTERVAL)
-
-@app.on_event("startup")
-async def startup_event():
-    asyncio.create_task(poll_naver_news_task())
-
-# ==============================================================================
-# 5. ROUTERS (ENDPOINTS)
-# ==============================================================================
-
-@app.get("/login", response_class=HTMLResponse)
-async def login_page(request: Request, error: str = None):
-    """Renders the login page."""
-    return templates.TemplateResponse(request=request, name="login.html", context={"error": error})
-
-@app.post("/login")
-async def login(password: str = Form(...)):
-    """Handles login form submission."""
-    if password == APP_ACCESS_KEY:
-        response = RedirectResponse(url="/", status_code=303)
-        response.set_cookie(key="access_token", value=APP_ACCESS_KEY, httponly=True)
-        return response
-    return RedirectResponse(url="/login?error=Invalid+Password", status_code=303)
-
-@app.get("/", response_class=HTMLResponse)
-async def home(request: Request):
-    """Renders the main homepage."""
-    # Check access (re-using the logic as a manual check if not using Depends globally)
-    auth_check = await verify_access(request)
-    if auth_check: return auth_check
-    return templates.TemplateResponse(request=request, name="index.html")
-
-@app.post("/api/search", response_class=JSONResponse)
-async def search_api(
-    request: Request,
-    keyword: str = Form(...), 
-    start: int = Form(default=1), 
-    headers: dict = Depends(get_naver_api_headers)
-):
-    """API endpoint for JSON search results."""
-    auth_check = await verify_access(request)
-    if auth_check: return JSONResponse(content={"error": "Unauthorized"}, status_code=401)
-    
-    # Simple explicit string matching to bypass complicated parsing
-    cache_key = f"{keyword}_{start}"
-    if cache_key in SEARCH_CACHE:
-        items = SEARCH_CACHE[cache_key]
-    else:
-        items = await fetch_news(keyword, headers=headers, start=start, display=20)
-        # Store in cache only for the first page
-        if start == 1:
-            SEARCH_CACHE[cache_key] = items
-            
-    return {"items": [item.dict() for item in items], "total": len(items)}
-
-@app.post("/search-results", response_class=HTMLResponse)
-async def search_results(
-    request: Request, 
-    keyword: str = Form(...), 
-    start: int = Form(default=1), 
-    headers: dict = Depends(get_naver_api_headers)
-):
-    """Renders search results page (Server-Side Rendering)."""
-    auth_check = await verify_access(request)
-    if auth_check: return auth_check
-    
-    try:
-        cache_key = f"{keyword}_{start}"
-        is_refresh = (await request.form()).get("refresh") == "true"
-        
-        if cache_key in SEARCH_CACHE and not is_refresh:
-            items = SEARCH_CACHE[cache_key]
-        else:
-            items = await fetch_news(keyword, headers=headers, start=start, display=20)
-            if start == 1:
-                SEARCH_CACHE[cache_key] = items
-
-        return templates.TemplateResponse(request=request, name="search_results.html", context={
-            "items": items, "keyword": keyword, "start": start + 20
-        })
-    except Exception as e:
-        import traceback
-        error_msg = f"Server Error: {str(e)}\n{traceback.format_exc()}"
-        print(error_msg)
-        return HTMLResponse(content=f"<pre>{error_msg}</pre>", status_code=500)
-
-@app.get("/api/article", response_class=JSONResponse)
-async def get_article_content(url: str):
-    """API endpoint to fetch article content (for async loading if needed)."""
-    content = await parse_article(url)
-    return {"content": content}
-
-@app.get("/clippings-tab", response_class=HTMLResponse)
-async def clippings_tab(request: Request):
-    """Renders the clippings (saved news) tab."""
-    auth_check = await verify_access(request)
-    if auth_check: return auth_check
-    return templates.TemplateResponse(request=request, name="clippings_tab.html")
 
 @app.get("/api/stream/notifications")
-async def sse_notifications(request: Request, client_id: str = None):
-    """Server-Sent Events endpoint for real-time notifications."""
-    if not client_id:
-        return JSONResponse(content={"error": "client_id is required"}, status_code=400)
-        
-    async def event_generator():
-        # Update last seen
-        current_time = asyncio.get_event_loop().time()
-        LAST_SEEN_CLIENTS[client_id] = current_time
-        
-        # Clean up any existing connection
-        if client_id in sse_connections:
-            pass
-            
-        q = asyncio.Queue()
-        sse_connections[client_id] = q
-        
+async def sse_notifications(request: Request, client_id: str = ""):
+    client = (request.state.sid, clean(client_id))
+
+    async def events():
+        q = asyncio.Queue(maxsize=50)
+        connections[client] = q
+        now = last_seen[client] = time.monotonic()
         try:
-            # Send initial confirmation
-            yield f"data: connected:{client_id}\n\n"
-            
-            # 🚀 Catch-up: Replay missed notifications for this client's keywords
-            # Check notifications from the last 2 minutes
-            client_keywords = []
-            for kw, watchers in WATCH_REGISTRY.items():
-                if client_id in watchers:
-                    client_keywords.append(kw)
-            
-            if client_keywords:
-                for ts, kw, msg in NOTIFICATION_HISTORY:
-                    if kw in client_keywords and (current_time - ts) < 120:
-                        yield f"data: {msg}\n\n"
-            
-            while True:
-                if await request.is_disconnected():
-                    break
-                
+            yield f"data: connected:{client[1]}\n\n"
+            for ts, kw, msg in list(history):
+                if current(client[0]) and client in watchers.get(kw, ()) and now - ts < 120:
+                    yield f"data: {msg}\n\n"
+            while current(client[0]) and connections.get(client) is q:
                 try:
-                    message = await asyncio.wait_for(q.get(), timeout=30.0)
-                    yield f"data: {message}\n\n"
-                    # Update last seen on activity
-                    LAST_SEEN_CLIENTS[client_id] = asyncio.get_event_loop().time()
+                    message = await asyncio.wait_for(q.get(), timeout=30)
+                    event = f"data: {message}\n\n"
                 except asyncio.TimeoutError:
-                    # Heartbeat
-                    yield ": ping\n\n"
-                    LAST_SEEN_CLIENTS[client_id] = asyncio.get_event_loop().time()
-        except asyncio.CancelledError:
-            pass
+                    event = ": ping\n\n"
+                if current(client[0]) and connections.get(client) is q:
+                    yield event
         finally:
-            if client_id in sse_connections:
-                del sse_connections[client_id]
-            # Pruning is handled by the background task grace period now
-            LAST_SEEN_CLIENTS[client_id] = asyncio.get_event_loop().time()
-                        
-    return StreamingResponse(event_generator(), media_type="text/event-stream")
+            if connections.get(client) is q:
+                connections.pop(client)
+                last_seen[client] = time.monotonic()
+
+    return StreamingResponse(events(), media_type="text/event-stream")
+
 
 @app.post("/api/watch")
-async def watch_keyword(request: Request, keyword: str = Form(...), client_id: str = Form(None)):
-    """Registers a keyword for polling by a specific client."""
-    if not client_id:
-        return JSONResponse({"status": "error", "message": "No client_id provided"}, status_code=400)
-    
-    # We allow watching even if SSE is temporarily disconnected, 
-    # as long as we have the client_id
-    if keyword not in WATCH_REGISTRY:
-        WATCH_REGISTRY[keyword] = set()
-    WATCH_REGISTRY[keyword].add(client_id)
-    print(f"[Watch] Client {client_id} started watching: {keyword}")
+async def watch(request: Request, keyword: str = Form(...), client_id: str = Form(...)):
+    client = (request.state.sid, clean(client_id))
+    keyword = clean(keyword)
+    last_seen[client] = time.monotonic()
+    watchers.setdefault(keyword, set()).add(client)
     return {"status": "success", "keyword": keyword}
 
+
 @app.post("/api/unwatch")
-async def unwatch_keyword(request: Request, keyword: str = Form(...), client_id: str = Form(None)):
-    """Unregisters a keyword."""
-    if client_id and keyword in WATCH_REGISTRY:
-        if client_id in WATCH_REGISTRY[keyword]:
-            WATCH_REGISTRY[keyword].remove(client_id)
-            if not WATCH_REGISTRY[keyword]:
-                del WATCH_REGISTRY[keyword]
-            print(f"[Unwatch] Client {client_id} stopped watching: {keyword}")
+async def unwatch(request: Request, keyword: str = Form(...), client_id: str = Form(...)):
+    watchers.get(clean(keyword), set()).discard((request.state.sid, clean(client_id)))
+    prune()
     return {"status": "success"}
+
 
 class SyncWatchRequest(BaseModel):
     client_id: str
-    keywords: List[str]
+    keywords: list[str]
+
 
 @app.post("/api/sync-watch")
 async def sync_watch(request: Request, data: SyncWatchRequest):
-    """Absolutely synchronizes the watch list for a specific client."""
-    client_id = data.client_id
-    keywords = data.keywords
-    
-    # 1. Remove this client from all existing watches
-    for kw in list(WATCH_REGISTRY.keys()):
-        if client_id in WATCH_REGISTRY[kw]:
-            WATCH_REGISTRY[kw].remove(client_id)
-            if not WATCH_REGISTRY[kw]:
-                del WATCH_REGISTRY[kw]
-    
-    # 2. Add the client back to ONLY the requested keywords
+    client = (request.state.sid, clean(data.client_id))
+    keywords = {clean(kw) for kw in data.keywords}
+    last_seen[client] = time.monotonic()
+    for clients in watchers.values():
+        clients.discard(client)
     for kw in keywords:
-        if kw not in WATCH_REGISTRY:
-            WATCH_REGISTRY[kw] = set()
-        WATCH_REGISTRY[kw].add(client_id)
-    
-    print(f"[Sync] Client {client_id} synced {len(keywords)} keywords: {keywords}")
+        watchers.setdefault(kw, set()).add(client)
+    prune()
     return {"status": "success", "count": len(keywords)}
