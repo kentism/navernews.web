@@ -6,7 +6,7 @@ APP_ACCESS_KEY=$(openssl rand -hex 32)
 for image in "$@"; do
   echo "Testing $image"
   docker pull "$image" --quiet
-  id=$(docker run --detach --network none --memory=512m --cpus=0.1 +    --env APP_ACCESS_KEY --env PORT=8000 "$image")
+  id=$(docker run --detach --network none --memory=512m --cpus=0.1 --env APP_ACCESS_KEY --env PORT=8000 "$image")
   trap 'docker rm -f "$id" >/dev/null' EXIT
   docker exec -i "$id" python - <<'PY'
 import time, urllib.request, json, os

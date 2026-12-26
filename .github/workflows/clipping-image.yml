@@ -20,7 +20,7 @@ jobs:
       - run: python -B -m unittest discover -s tests -p frontend_templates.py
       - run: node --test tests/*.test.js
   image:
-    needs: test
+    needs: [test, compare]
     runs-on: ubuntu-latest
     permissions:
       contents: read
