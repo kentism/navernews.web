@@ -14,7 +14,7 @@ function app(stored = {}) {
     };
     const ctx = vm.createContext({document, URL, FormData, Response, calls, writes, redirects,
         location: {replace: path => redirects.push(path)},
-        localStorage: {getItem: k => stored[k] ?? null, setItem: (k,v) => writes.push([k,v])},
+        localStorage: {getItem: k => stored[k] ?? null, setItem: (k,v) => {stored[k]=v; writes.push([k,v]);}},
         fetch: async (path, opts) => {calls.push([path,opts]); return ctx.response;}
     });
     ctx.window = ctx;
@@ -41,7 +41,9 @@ test('opening page leaves legacy report untouched, clipping preserves section', 
     const reports = () => ctx.writes.filter(([k]) => k === 'clippedTextContent');
     assert.equal(reports().length,0);
     ctx.clipArticleFromData('뉴스','https://example.org/', '', '언론','2025-05-02T12:00:00','javascript:alert(1)',null,'기타');
-    assert.equal(reports()[0][1],legacy+'▷ 언론 : 뉴스 (05.02.)\nhttps://example.org/\n');
+    assert.equal(reports().length,0);
+    assert.equal(ctx.reports.text(),legacy);
+    assert.equal(ctx.reports.current().items[0].category,'기타');
 });
 test('malformed lists and hostile strings are data', () => {
     const value = '"]<img onerror=alert(1)>';
@@ -105,7 +107,8 @@ test('editor normalization never rewrites the stored report until a real edit', 
     assert.equal(reports().length, 0);
     normalized += '\n입력';
     ctx.saveEditorChange();
-    assert.deepEqual(reports(), [['clippedTextContent', normalized]]);
+    assert.deepEqual(reports(), []);
+    assert.equal(ctx.reports.text(),normalized);
 });
 test('missing CSRF stops POST, network errors show Korean text, JSON sync keeps headers', async () => {
     const ctx = app();
