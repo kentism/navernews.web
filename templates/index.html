@@ -3,7 +3,10 @@
 
 <head>
     <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy"
+        content="script-src 'self' https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta name="csrf-token" content="{{ csrf_token }}">
     <title>📰 뉴스 클리핑</title>
     <!-- Fonts -->
     <link rel="preconnect" href="https://fonts.googleapis.com">
@@ -34,7 +37,8 @@
         <header class="header">
             <div class="header-content">
                 <h1>📰 뉴스 클리핑</h1>
-                <button class="theme-btn" onclick="toggleTheme()">🌙</button>
+                <button class="btn-small" id="logoutBtn" type="button">로그아웃</button>
+                <button class="theme-btn" aria-label="테마 전환">🌙</button>
             </div>
 
             <!-- Search Box -->
@@ -60,6 +64,7 @@
                     </div>
                 </div>
             </div>
+            <div id="apiStatus" role="status">API 상태 확인 중…</div>
         </header>
 
         <!-- Tab Navigation -->
@@ -108,7 +113,7 @@
     <div id="toastContainer" class="toast-container"></div>
 
     <!-- Scripts -->
-    <!-- TOAST UI Editor JS -->
+    <script src="{{ url_for('static', path='js/security.js') }}"></script>
     <script src="https://uicdn.toast.com/editor/latest/toastui-editor-all.min.js"></script>
     <script src="{{ url_for('static', path='js/clipping_service.js') }}"></script>
     <script src="{{ url_for('static', path='js/main.js') }}"></script>

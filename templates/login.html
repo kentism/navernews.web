@@ -3,6 +3,8 @@
 
 <head>
     <meta charset="UTF-8">
+    <meta http-equiv="Content-Security-Policy"
+        content="script-src 'none'; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self'">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
     <title>로그인 - 뉴스 클리핑</title>
     <link rel="stylesheet" as="style" crossorigin
@@ -91,6 +93,7 @@
         <div class="error-msg">{{ error }}</div>
         {% endif %}
         <form class="login-form" action="/login" method="POST">
+            <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
             <input type="password" name="password" placeholder="비밀번호를 입력하세요" required autofocus>
             <button type="submit" class="login-btn">접속하기</button>
         </form>

@@ -7,7 +7,7 @@
     <!-- Notification Toggle -->
     <div class="watch-toggle-container">
         <label class="watch-switch">
-            <input type="checkbox" class="watch-checkbox" data-keyword="{{ keyword }}" onchange="toggleKeywordWatch(this)">
+            <input type="checkbox" class="watch-checkbox" data-keyword="{{ keyword }}">
             <span class="watch-slider"></span>
         </label>
         <span class="watch-label">🔔 이 키워드로 실시간 알림 받기</span>
@@ -37,32 +37,26 @@
             <div class="clip-selector-wrapper">
                 <button class="btn-small btn-primary btn-clip-trigger" type="button" data-title="{{ item.title }}"
                     data-link="{{ item.link }}" data-source="{{ item.source }}" data-pubdate="{{ item.pubDate }}"
-                    data-originallink="{{ item.originallink }}" onclick="toggleClipMenu(this)">
+                    data-originallink="{{ item.originallink }}">
                     📌 클립
                 </button>
                 <div class="clip-popup-menu">
-                    <button type="button"
-                        onclick="clipArticleFromData(this.parentElement.previousElementSibling.dataset.title, this.parentElement.previousElementSibling.dataset.link, '', this.parentElement.previousElementSibling.dataset.source, this.parentElement.previousElementSibling.dataset.pubdate, this.parentElement.previousElementSibling.dataset.originallink, this.parentElement.previousElementSibling, '위원회 관련'); toggleClipMenu(this.parentElement.previousElementSibling);">위원회
-                        관련</button>
-                    <button type="button"
-                        onclick="clipArticleFromData(this.parentElement.previousElementSibling.dataset.title, this.parentElement.previousElementSibling.dataset.link, '', this.parentElement.previousElementSibling.dataset.source, this.parentElement.previousElementSibling.dataset.pubdate, this.parentElement.previousElementSibling.dataset.originallink, this.parentElement.previousElementSibling, '방송·통신 관련'); toggleClipMenu(this.parentElement.previousElementSibling);">방송·통신
-                        관련</button>
-                    <button type="button"
-                        onclick="clipArticleFromData(this.parentElement.previousElementSibling.dataset.title, this.parentElement.previousElementSibling.dataset.link, '', this.parentElement.previousElementSibling.dataset.source, this.parentElement.previousElementSibling.dataset.pubdate, this.parentElement.previousElementSibling.dataset.originallink, this.parentElement.previousElementSibling, '유관기관 관련'); toggleClipMenu(this.parentElement.previousElementSibling);">유관기관
-                        관련</button>
-                    <button type="button"
-                        onclick="clipArticleFromData(this.parentElement.previousElementSibling.dataset.title, this.parentElement.previousElementSibling.dataset.link, '', this.parentElement.previousElementSibling.dataset.source, this.parentElement.previousElementSibling.dataset.pubdate, this.parentElement.previousElementSibling.dataset.originallink, this.parentElement.previousElementSibling, '기타'); toggleClipMenu(this.parentElement.previousElementSibling);">기타</button>
+                    <button type="button" data-category="위원회 관련">위원회 관련</button>
+                    <button type="button" data-category="방송·통신 관련">방송·통신 관련</button>
+                    <button type="button" data-category="유관기관 관련">유관기관 관련</button>
+                    <button type="button" data-category="기타">기타</button>
                 </div>
             </div>
 
             <!-- Naver Link -->
-            <a class="btn-small" href="{{ item.link }}" target="_blank" onclick="event.stopPropagation();">
+            {% if item.link and (item.link | lower).startswith(('http://', 'https://')) %}
+            <a class="btn-small" href="{{ item.link }}" target="_blank" rel="noopener noreferrer">
                 🔗 네이버에서 보기
             </a>
-
+            {% endif %}
             <!-- Original Link (if available) -->
-            {% if item.originallink %}
-            <a class="btn-small" href="{{ item.originallink }}" target="_blank" onclick="event.stopPropagation();">
+            {% if item.originallink and (item.originallink | lower).startswith(('http://', 'https://')) %}
+            <a class="btn-small" href="{{ item.originallink }}" target="_blank" rel="noopener noreferrer">
                 🌐 언론사에서 보기
             </a>
             {% endif %}

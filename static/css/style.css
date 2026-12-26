@@ -1173,3 +1173,11 @@ input:checked + .watch-slider:before {
     margin: 25px 0;
     opacity: 0.5;
 }
+#logoutBtn { margin-left: auto; margin-right: 12px; }
+#apiStatus {
+    max-width: 1200px;
+    margin: 10px auto 0;
+    font-size: 0.85rem;
+    line-height: 1.5;
+    overflow-wrap: anywhere;
+}
