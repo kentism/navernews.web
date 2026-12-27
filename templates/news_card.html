@@ -1,8 +1,11 @@
 {% from 'icons.html' import icon %}
 {% macro news_card(item, keyword) -%}
 {% set confirmation = item | title_confirmation if item else none %}
-<div class="news-card" data-title="{{ item.title }}" data-link="{{ item.link }}" data-source="{{ item.source }}"
-     data-pubdate="{{ item.pubDate }}" data-originallink="{{ item.originallink }}" data-domain="{{ item.domain }}">
+{% set link = item.link if item.link and (item.link|lower).startswith(('https://', 'http://')) else '' %}
+{% set original = item.originallink if item.originallink and (item.originallink|lower).startswith(('https://', 'http://')) else '' %}
+<div class="news-card" data-article-id="{{ item.article_id }}" data-aliases="{{ item.aliases | join(',') }}"
+     data-title="{{ item.title }}" data-link="{{ link }}" data-source="{{ item.source }}"
+     data-pubdate="{{ item.pubDate }}" data-originallink="{{ original }}" data-domain="{{ item.domain }}">
     <div class="news-header">
         <span class="news-source">{{ item.source }}</span>
         <span class="news-date" title="{{ item.formatted_pubdate }}">{{ item.pubDate | time_ago }}</span>
@@ -15,9 +18,11 @@
                 {{ icon('plus') }}클리핑
             </button>
         </div>
-        <a class="btn-small" data-news-link href="{{ item.link }}" target="_blank" rel="noopener noreferrer">네이버에서 보기</a>
-        {% if not item or item.originallink %}
-        <a class="btn-small" data-original-link href="{{ item.originallink }}" target="_blank" rel="noopener noreferrer">원문 보기</a>
+        {% if not item or link %}
+        <a class="btn-small" data-news-link href="{{ link }}" target="_blank" rel="noopener noreferrer">네이버에서 보기</a>
+        {% endif %}
+        {% if not item or original %}
+        <a class="btn-small" data-original-link href="{{ original }}" target="_blank" rel="noopener noreferrer">원문 보기</a>
         {% endif %}
         <button type="button" class="btn-small btn-quiet btn-title-confirm" data-title-confirm
                 data-title-token="{{ confirmation.token if confirmation else '' }}" data-title-key="{{ confirmation.key if confirmation else '' }}"

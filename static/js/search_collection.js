@@ -5,9 +5,11 @@
     function updateCount(panel) {
         const label = panel.querySelector('[data-results-count]');
         if (!label) return;
-        const visible = panel.querySelector('.news-items').childElementCount;
+        const items = panel.querySelector('.news-items');
+        const visible = items.childElementCount - items.querySelectorAll('.news-card[hidden]').length;
         const total = panel.querySelector('.search-results-list').dataset.totalArticles;
         label.textContent = total === undefined ? `${visible}건 표시` : `총 ${total}건 중 ${visible}건 표시`;
+        if (panel.hiddenDuplicates) label.textContent += ' · 중복 ' + panel.hiddenDuplicates + '건 제외';
     }
     /** Remaining articles belong only to this result list. Rendering never fetches another page. */
     function mountPeriodResults(panel, { article_count: total, remaining = [], highlight_term: term }) {
@@ -42,6 +44,7 @@
                     const cards = pending.slice(0, PAGE_SIZE).map(item => window.NewsCards.create(item, term));
                     items.append(...cards);
                     pending.splice(0, cards.length);
+                    window.NewsResults.update();
                     updateCount(panel);
                     if (first) {
                         const heading = cards[0].querySelector('.news-title');

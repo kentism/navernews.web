@@ -70,7 +70,7 @@
         panel.querySelector('.search-results-list')?.setAttribute('aria-busy', 'false');
     }
     function canRefreshFromNotification(panel) {
-        return panel.isConnected && panel.dataset.mode === 'latest' && panel.dataset.searchState === 'ready' &&
+        return panel.isConnected && !panel.paged && panel.dataset.mode === 'latest' && panel.dataset.searchState === 'ready' &&
             !panel.dataset.failedRequest &&
             !panel.querySelector('[data-title-confirm]:disabled, [data-title-result]:not([hidden]), [data-use-confirmed-title]:checked, .clip-popup-menu.show');
     }
@@ -91,6 +91,7 @@
         if (previous && previous !== next) motion.deactivate(previous);
         document.querySelectorAll('.tab-pane').forEach(pane => pane.classList.toggle('active', pane.id === id));
         document.querySelectorAll('.tabs-nav-wrapper .tab-btn').forEach(button => button.classList.toggle('active', button.dataset.tab === id));
+        window.NewsResults.syncControls();
         if (id === 'clippings') window.loadClippingsTab();
         if (id === 'homeTab') window.NewsOverview?.update();
         if (previous !== next) motion.reveal(next);
@@ -101,21 +102,24 @@
     }
     window.switchTab = switchTab;
 
-    function replaceResults(panel, html) {
+    function replaceResults(panel, html, headers) {
+        const fragment = window.NewsResults.parse(html, headers, 1);
         disconnect(panel);
         motion.endLoading(panel);
-        panel.querySelector('.search-panel-content').innerHTML = html;
+        panel.querySelector('.search-panel-content').replaceChildren(fragment);
         const list = panel.querySelector('.search-results-list');
         panel.dataset.start = list.dataset.nextStart || '1';
         panel.dataset.hasMore = list.dataset.hasMore || 'false';
         panel.dataset.mode = list.dataset.mode || 'latest';
-        panel.resultInfo = { mode: panel.dataset.mode, time: Date.now() };
+        panel.resultInfo = { mode: panel.dataset.mode, time: Date.now(), checked: list.dataset.checked };
         delete panel.failedPeriod;
         delete panel.dataset.failedRequest;
         setSearchState(panel, 'ready');
         window.syncVisibleWatchCheckboxes?.();
         applyLayout();
         window.NewsSearchCollection.initialize(panel);
+        window.NewsResults.update();
+        panel.paged = false;
         installSentinel(panel);
         motion.revealResults(panel);
     }
@@ -136,7 +140,7 @@
         }
     }
 
-    function installSentinel(panel) {
+    function installSentinel(panel, auto = true) {
         disconnect(panel);
         if (panel.dataset.mode !== 'latest') return;
         panel.querySelector('.panel-sentinel')?.remove();
@@ -149,7 +153,8 @@
             return;
         }
         sentinelMessage(panel, '', true);
-        if (batchRunning) return;
+        if (batchRunning || !auto || !window.IntersectionObserver ||
+            !panel.querySelector('.news-card:not([hidden])')) return;
         const observer = new IntersectionObserver(entries => {
             if (observers.get(panel.id) === observer && entries.some(entry => entry.isIntersecting)) loadMore(panel);
         }, { rootMargin: '300px' });
@@ -166,24 +171,25 @@
         sentinelMessage(panel, '결과를 불러오는 중...');
         try {
             const response = await ui.request('/search-results', { method: 'POST', body: form, signal: controller?.signal });
-            const wrapper = document.createElement('div');
-            wrapper.innerHTML = await response.text();
+            const html = await response.text();
             if (controller !== panel.searchController || !panel.isConnected) return;
+            const wrapper = window.NewsResults.parse(html, response.headers, Number(panel.dataset.start));
             const next = wrapper.querySelector('.search-results-list');
             const current = panel.querySelector('.search-results-list');
-            const links = new Set([...current.querySelectorAll('.news-card')].map(card => card.dataset.link));
-            const added = [];
-            next.querySelectorAll('.news-card').forEach(card => {
-                if (!links.has(card.dataset.link)) { links.add(card.dataset.link); current.querySelector('.news-items').append(card); added.push(card); }
-            });
+            const added = [...next.querySelectorAll('.news-card')];
+            if (added.length) current.querySelector('.news-items').append(...added);
+            panel.paged = true;
             panel.dataset.start = next.dataset.nextStart;
             panel.dataset.hasMore = next.dataset.hasMore;
             current.dataset.limitReached = next.dataset.limitReached;
             if (added.length) current.querySelector('.empty-state')?.remove();
-            panel.resultInfo = { mode: 'latest', time: Date.now() };
+            else if (next.dataset.hasMore !== 'true' && current.querySelector('.empty-state')) {
+                current.querySelector('.empty-state').textContent = '검색 결과가 없습니다.';
+            }
+            panel.resultInfo = { mode: 'latest', time: Date.now(), checked: next.dataset.checked };
             if (panel.dataset.failedRequest === 'more') delete panel.dataset.failedRequest;
-            window.NewsSearchCollection.updateCount(panel);
-            installSentinel(panel);
+            window.NewsResults.update();
+            installSentinel(panel, added.some(card => !card.hidden));
             motion.revealResults(panel, added);
         } catch (error) {
             if (error.name !== 'AbortError' && controller === panel.searchController) {
@@ -229,7 +235,7 @@
             if (controller !== panel.searchController || !panel.isConnected) return 'cancelled';
             // The user may have started checking or selected a title during the fetch.
             if (automatic && !canRefreshFromNotification(panel)) return 'skipped';
-            replaceResults(panel, html);
+            replaceResults(panel, html, response.headers);
             return 'loaded';
         } catch (error) {
             if (error.name === 'AbortError' || controller !== panel.searchController) return 'cancelled';
@@ -285,7 +291,12 @@
         panel.id = id;
         panel.className = 'tab-pane';
         panel.dataset.keyword = keyword;
-        panel.innerHTML = '<div class="search-panel-shell"><div class="search-panel-content"></div></div>';
+        const shell = document.createElement('div');
+        shell.className = 'search-panel-shell';
+        const content = document.createElement('div');
+        content.className = 'search-panel-content';
+        shell.append(content);
+        panel.append(shell);
         motion.mountLoading(panel);
         function remove(event) {
             event.stopPropagation();
@@ -294,6 +305,7 @@
             motion.deactivate(panel);
             const wasActive = panel.classList.contains('active');
             panel.remove(); button.remove();
+            window.NewsResults.update();
             window.NewsOverview?.update();
             if (wasActive) switchTab(document.querySelector('.tabs-nav .tab-btn:last-child')?.dataset.tab || 'homeTab');
             window.NewsSearchTabs?.update();
@@ -384,11 +396,9 @@
         const input = document.getElementById('keyword');
         const base = input.value.trim();
         if (!base) { ui.toast('검색어를 입력하세요.'); return; }
-        let keyword = base;
-        const include = document.getElementById('advInclude').value.trim();
-        const exclude = document.getElementById('advExclude').value.trim();
-        if (include) keyword += ` +"${include}"`;
-        if (exclude) keyword += exclude.split(/\s+/).map(term => ` -${term}`).join('');
+        const {buildQuery, phrases} = window.NewsResults;
+        const keyword = buildQuery(base, phrases(document.getElementById('advInclude').value, false),
+            phrases(document.getElementById('advExclude').value, true));
         document.getElementById('recentKeywords').classList.remove('show');
         document.getElementById('advancedSearchPanel').classList.remove('show');
         document.getElementById('advancedSearchToggleBtn').setAttribute('aria-expanded', 'false');
@@ -469,6 +479,18 @@
     document.addEventListener('DOMContentLoaded', () => {
         document.body.classList.toggle('dark-mode', ui.read('theme') === 'dark');
         updateTheme();
+        document.getElementById('homeLink').addEventListener('click', event => {
+            event.preventDefault();
+            switchTab('homeTab');
+        });
+        document.querySelector('.theme-btn').addEventListener('click', window.toggleTheme);
+        document.getElementById('logoutForm').addEventListener('submit', event => {
+            event.preventDefault();
+            ui.logout();
+        });
+        document.getElementById('apiDetails').addEventListener('toggle', event => {
+            if (event.target.open) ui.refreshStatus();
+        });
         document.getElementById('searchBtn').addEventListener('click', window.handleSearch);
         for (const id of ['keyword', 'advInclude', 'advExclude']) {
             document.getElementById(id).addEventListener('keydown', event => { if (event.key === 'Enter' && !event.isComposing) window.handleSearch(); });
@@ -490,6 +512,8 @@
             if (button) switchTab(button.dataset.tab);
         });
         document.addEventListener('click', event => {
+            const layout = event.target.closest('[data-layout]');
+            if (layout) window.setSearchLayout(layout.dataset.layout);
             const refresh = event.target.closest('[data-search-refresh]');
             if (refresh) window.refreshSearchTab(refresh.closest('.tab-pane').id);
             if (!event.target.closest('.search-box')) {

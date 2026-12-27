@@ -5,6 +5,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy"
+        content="script-src 'self' https://uicdn.toast.com/editor/3.2.2/toastui-editor-all.min.js; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self'">
     <title>뉴스 클리핑</title>
     <link rel="preconnect" href="https://fonts.googleapis.com">
     <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin>
@@ -21,16 +23,14 @@
     {% if assistant_enabled %}
     <link rel="stylesheet" href="{{ url_for('static', path='css/assistant_compare.css') }}?v=1">
     {% endif %}
-    <script>
-        window.defaultSearchKeywords = {{ default_keywords|tojson }};
-    </script>
+    <meta name="csrf-token" content="{{ csrf_token }}">
 </head>
 
-<body>
+<body data-default-keywords='{{ default_keywords|default([])|tojson }}'>
     <div class="sticky-top-wrapper">
         <header class="header">
             <div class="header-content">
-                <h1><a href="/" onclick="switchTab('homeTab'); return false;">{{ icon('newspaper') }}뉴스 클리핑</a></h1>
+                <h1><a href="/" id="homeLink">{{ icon('newspaper') }}뉴스 클리핑</a></h1>
             </div>
 
             <div class="search-box">
@@ -51,10 +51,23 @@
                             <label for="advExclude">제외할 단어 (-)</label>
                             <input type="text" id="advExclude" placeholder="예: 사무처">
                         </div>
+                        <small>받은 기사의 제목과 요약을 확인합니다. 여러 구문은 쉼표로 구분하고, 제외할 여러 단어는 공백으로도 구분합니다. 공백이 있는 제외 구문은 큰따옴표로 묶으세요.</small>
+                        <details id="resultFilters" hidden>
+                            <summary>현재 탭에서 받은 범위 필터</summary>
+                            <div class="form-group">
+                                <label>언론사 <input data-filter="source" type="text"></label>
+                                <label>시작일 <input data-filter="from" type="date"></label>
+                                <label>종료일 <input data-filter="to" type="date"></label>
+                                <label>읽음 <select data-filter="read"><option value="">전체</option><option value="yes">읽음</option><option value="no">안 읽음</option></select></label>
+                                <label>클립 <select data-filter="clipped"><option value="">전체</option><option value="yes">클립함</option><option value="no">미클립</option></select></label>
+                                <label>다른 탭 중복 <select data-filter="duplicates"><option value="">숨김</option><option value="yes">표시</option></select></label>
+                            </div>
+                        </details>
+                        <details id="apiDetails"><summary>API 사용 현황</summary><small id="apiStatus" role="status"></small></details>
                     </div>
                 </div>
             </div>
-            <button class="theme-btn icon-button" onclick="toggleTheme()" aria-label="다크 모드로 전환" title="다크 모드로 전환" type="button">{{ icon('moon') }}</button>
+            <button class="theme-btn icon-button" aria-label="다크 모드로 전환" title="다크 모드로 전환" type="button">{{ icon('moon') }}</button>
         </header>
 
         <div class="tabs-nav-wrapper">
@@ -92,7 +105,7 @@
         </div>
         <div id="sessionNotice" class="batch-search-status" role="alert" hidden>
             <span>로그인이 만료되었습니다. 새 탭에서 로그인 후 여기서 다시 시도하세요.</span>
-            <a class="btn-small" href="/login" target="_blank" rel="noopener">다시 로그인</a>
+            <a class="btn-small" href="/login" target="_blank" rel="noopener noreferrer">다시 로그인</a>
         </div>
     </div>
 
@@ -114,7 +127,7 @@
 
     <footer class="site-footer">
         <span>KCSC · News Clipping</span>
-        <form method="post" action="/logout"><button type="submit" class="btn btn-quiet">로그아웃</button></form>
+        <form id="logoutForm" method="post" action="/logout"><button id="logoutBtn" type="submit" class="btn btn-quiet">로그아웃</button></form>
         <span>사이트 문의 <a href="mailto:knh@kocsc.or.kr">knh@kocsc.or.kr</a></span>
     </footer>
 
@@ -141,12 +154,12 @@
             <p class="title-confirm-status" data-title-status role="status" aria-live="polite"></p>
         </div>
     </template>
-    <script src="{{ url_for('static', path='js/ui_common.js') }}?v=session-1"></script>
+    <script src="{{ url_for('static', path='js/ui_common.js') }}?v=integrated-2"></script>
     <script src="{{ url_for('static', path='js/ui_motion.js') }}?v=motion-1"></script>
     <script src="{{ url_for('static', path='js/clipping_document.js') }}?v=spacing-1"></script>
     <script src="{{ url_for('static', path='js/clipping_copy_formatter.js') }}?v=spacing-1"></script>
     <script src="{{ url_for('static', path='js/article_titles.js') }}?v=cards-1"></script>
-    <script src="{{ url_for('static', path='js/news_cards.js') }}?v=1"></script>
+    <script src="{{ url_for('static', path='js/news_cards.js') }}?v=integrated-2"></script>
     <script src="{{ url_for('static', path='js/clipping_draft.js') }}?v=1"></script>
     <script src="{{ url_for('static', path='js/editor_loader.js') }}?v=1"></script>
     <script src="{{ url_for('static', path='js/clipping_service.js') }}?v=draft-1"></script>
@@ -155,14 +168,15 @@
     {% if assistant_enabled %}
     <script src="{{ url_for('static', path='js/assistant_compare.js') }}?v=1"></script>
     {% endif %}
-    <script src="{{ url_for('static', path='js/notifications.js') }}?v=watch-2"></script>
-    <script src="{{ url_for('static', path='js/search_collection.js') }}?v=period-2"></script>
+    <script src="{{ url_for('static', path='js/notifications.js') }}?v=integrated-2"></script>
+    <script src="{{ url_for('static', path='js/search_collection.js') }}?v=integrated-2"></script>
     <script src="{{ url_for('static', path='js/search_batch.js') }}?v=workspace-3"></script>
-    <script src="{{ url_for('static', path='js/home_keywords.js') }}?v=plan-1"></script>
+    <script src="{{ url_for('static', path='js/home_keywords.js') }}?v=integrated-2"></script>
     <script src="{{ url_for('static', path='js/search_tabs.js') }}?v=motion-1"></script>
-    <script src="{{ url_for('static', path='js/search_overview.js') }}?v=1"></script>
+    <script src="{{ url_for('static', path='js/search_overview.js') }}?v=integrated-2"></script>
     <script src="{{ url_for('static', path='js/search_plan.js') }}?v=1"></script>
-    <script src="{{ url_for('static', path='js/main.js') }}?v=overview-1"></script>
+    <script src="{{ url_for('static', path='js/search_results.js') }}?v=integrated-2"></script>
+    <script src="{{ url_for('static', path='js/main.js') }}?v=integrated-2"></script>
 </body>
 
 </html>

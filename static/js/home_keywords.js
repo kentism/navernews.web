@@ -31,7 +31,7 @@
     document.addEventListener('DOMContentLoaded', () => {
         const ui = root.NewsUI;
         const list = document.getElementById('homeKeywordList');
-        let keywords = readKeywords(ui.read(STORAGE_KEY, null), root.defaultSearchKeywords || []);
+        let keywords = readKeywords(ui.read(STORAGE_KEY, null), JSON.parse(document.body.dataset.defaultKeywords || '[]'));
         root.NewsSavedKeywords = { current: () => [...keywords] };
         let searching = false;
         const form = document.getElementById('homeKeywordForm');
@@ -72,7 +72,18 @@
                     if (result.error) { field.value = keywords[index]; ui.toast(result.error); return; }
                     keywords = result.keywords; field.value = keywords[index]; save();
                 });
+                field.title = 'Alt + 위/아래 방향키로 순서 변경';
                 field.addEventListener('keydown', event => {
+                    if (event.altKey && ['ArrowUp', 'ArrowDown'].includes(event.key)) {
+                        event.preventDefault();
+                        const target = index + (event.key === 'ArrowUp' ? -1 : 1);
+                        if (target < 0 || target >= keywords.length) return;
+                        field.blur();
+                        [keywords[index], keywords[target]] = [keywords[target], keywords[index]];
+                        save(); render();
+                        list.children[target].querySelector('input').focus();
+                        return;
+                    }
                     if (event.key === 'Enter' && !event.isComposing) { field.blur(); root.NewsSearch.openSearch(keywords[index]); }
                 });
                 const actions = document.createElement('div'); actions.className = 'keyword-row-actions';
