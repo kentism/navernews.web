@@ -11,7 +11,7 @@ function fixture(legacy = null) {
             getItem:k=>storage.get(k) ?? null, setItem:(k,v)=>storage.set(k,v)
         }});
         ctx.window = ctx;
-        for (const path of ['security','clipping_service'])
+        for (const path of ['clipping_document','reports'])
             vm.runInContext(fs.readFileSync('static/js/'+path+'.js','utf8'),ctx);
         return ctx.reports;
     }

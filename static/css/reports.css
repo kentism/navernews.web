@@ -1,0 +1,15 @@
+#report-controls { padding: 12px 0; font-size: 13px; }
+#report-controls .report-status { margin: 0 0 12px; }
+#report-controls .report-tools, #report-controls .report-row {
+    display: flex; flex-wrap: wrap; align-items: center; gap: 8px; padding: 10px 0;
+}
+#report-controls .report-row { border-top: 1px solid var(--border-color, #ddd); }
+#report-controls .report-title { flex: 1 1 280px; color: inherit; overflow-wrap: anywhere; }
+#report-controls :is(input, select) {
+    min-width: 0; max-width: 100%; padding: 6px 8px; border: 1px solid var(--border-color, #ddd);
+    color: inherit; background: var(--card-bg, transparent); font: inherit; border-radius: 6px;
+}
+@media (max-width: 600px) {
+    #report-controls .report-row input { flex: 1 1 120px; }
+    #report-controls .report-tools > * { flex: 1 1 125px; }
+}

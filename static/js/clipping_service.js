@@ -2,7 +2,18 @@
     'use strict';
     const ui = window.NewsUI;
     const doc = window.ClippingDocument;
-    const draft = window.ClippingDraft.createDraft(window, doc.emptyText);
+    const tools = window.ReportTools;
+    let reports = window.reports;
+    let issue = reports ? '' : 'unreadable';
+    let unsaved = false;
+    let pending = 0;
+    const warn = error => {
+        issue = reports ? 'failed' : 'unreadable';
+        try { if (reports?.changed()) issue = 'conflict'; } catch (_) { issue = 'unreadable'; }
+        updateStatus();
+        ui.toast(warnings[issue]);
+        return false;
+    };
     const warnings = {
         conflict: '다른 탭에서 초안이 바뀌어 자동 저장을 멈췄습니다. 이 탭을 닫기 전에 두 초안을 파일로 보관해주세요.',
         unreadable: '브라우저 초안을 읽을 수 없습니다. 이 탭의 내용을 파일로 보관해주세요.',
@@ -18,74 +29,114 @@
         event.returnValue = true;
     }
     function updateStatus() {
-        const warning = warnings[draft.phase];
+        const warning = warnings[issue];
         const notice = document.getElementById('clippingDraftNotice');
         if (notice) {
             notice.hidden = !warning;
             const message = document.getElementById('clippingDraftMessage');
             if (message.textContent !== (warning || '')) message.textContent = warning || '';
-            document.getElementById('downloadStoredDraft').hidden = draft.phase !== 'conflict';
-            document.getElementById('reloadStoredDraft').hidden = draft.phase !== 'conflict';
-            document.getElementById('retryClippingSave').hidden = draft.phase === 'conflict';
+            document.getElementById('downloadStoredDraft').hidden = issue !== 'conflict';
+            document.getElementById('reloadStoredDraft').hidden = issue !== 'conflict';
+            document.getElementById('retryClippingSave').hidden = issue === 'conflict';
         }
-        if (draft.dirty) window.addEventListener('beforeunload', warnBeforeLeaving);
+        if (unsaved || pending) window.addEventListener('beforeunload', warnBeforeLeaving);
         else window.removeEventListener('beforeunload', warnBeforeLeaving);
         const status = document.getElementById('clippingSaveStatus');
         if (!status) return;
         status.textContent = warning ? '자동 저장 중단 · 상단에서 파일로 보관해주세요' :
-            draft.phase === 'empty' ? '새 초안 · 편집 시 자동 저장' :
-            draft.phase === 'saving' ? '브라우저 저장 중' : '브라우저 저장 완료';
+            pending ? '브라우저 저장 중' :
+            reports.current().manual !== null ? reports.data.active + ' · 자유 편집본 유지 중' :
+            reports.current().items.length ? reports.data.active + ' · 브라우저 저장 완료' : '새 초안 · 편집 시 자동 저장';
         status.classList.toggle('save-failed', Boolean(warning));
     }
+    function rawEditor() {
+        return editor?.getMarkdown() ?? document.getElementById('clippingTextArea')?.value;
+    }
     function currentText() {
-        return editor?.getMarkdown() ?? document.getElementById('clippingTextArea')?.value ?? draft.text;
+        return rawEditor() ?? reports?.text() ?? '';
     }
     window.getClippingText = currentText;
-    function persist(value) {
-        const saving = draft.save(value);
-        updateStatus();
-        saving.then(updateStatus);
-        return saving;
+
+    function display() {
+        if (!reports) return;
+        const value = doc.compactArticleSpacing(reports.text());
+        initializing = true;
+        try {
+            if (editor) editor.setMarkdown(tools.editorValue(value));
+            const area = document.getElementById('clippingTextArea');
+            if (area) area.value = value;
+            displayedText = rawEditor();
+        } finally { initializing = false; }
     }
-    function display(value) {
-        if (editor) {
-            initializing = true;
-            try { editor.setMarkdown(value); } finally { initializing = false; }
+
+    // Serialize writes across tabs. The store checks the previous snapshot again inside the lock.
+    async function modify(action, edit = false) {
+        if (!reports || (unsaved && !edit)) return warn();
+        pending++;
+        updateStatus();
+        function write() {
+            if (issue === 'conflict' || (!edit && unsaved)) return false;
+            const before = reports.text(), markdown = reports.current().markdown;
+            const result = action();
+            if (result === false) return false;
+            if (edit) unsaved = false;
+            else if (before !== reports.text() || markdown !== reports.current().markdown) display();
+            issue = '';
+            tools.renderControls();
+            if (!edit) document.dispatchEvent(new Event('clippings-changed'));
+            return true;
         }
-        const area = document.getElementById('clippingTextArea');
-        if (area) area.value = value;
-        if (editor || area) displayedText = currentText();
+        try {
+            return navigator.locks ? await navigator.locks.request('news.reports.v1', write) : write();
+        } catch (error) {
+            if (edit) unsaved = true;
+            return warn(error);
+        } finally { pending--; updateStatus(); }
     }
-    function captureEdit() {
+    window.modifyClippingReport = modify;
+
+    function captureEdit(force = false) {
         if (initializing || displayedText === undefined) return;
-        const value = currentText();
-        if (value === displayedText) return;
+        const value = rawEditor();
+        if (force !== true && value === displayedText) return;
         displayedText = value;
-        persist(value);
+        const plain = window.ClippingCopyFormatter.formatClippingText(value);
+        modify(() => reports.edit(plain, editor ? value : null), true);
     }
+
     function syncDraft() {
-        captureEdit();
-        const previous = draft.text;
-        draft.refresh();
-        if (previous !== draft.text) display(doc.compactArticleSpacing(draft.text));
-        updateStatus();
+        if (pending || unsaved) return;
+        try {
+            if (!reports || reports.changed()) {
+                tools.reload();
+                reports = window.reports;
+                issue = '';
+                display();
+                tools.renderControls();
+                document.dispatchEvent(new Event('clippings-changed'));
+            }
+            updateStatus();
+        } catch (error) { warn(error); }
     }
-    function setText(value) {
-        const saving = persist(value);
-        display(value);
-        return saving;
-    }
-    function clipArticles(items, category, button) {
+
+    async function clipArticles(items, category, button) {
         syncDraft();
-        const result = doc.insertArticles(currentText(), items, category);
-        if (result.added) {
-            setText(result.text).then(saved => {
-                if (!saved) return;
-                ui.toast(`[${category || '기타'}] 기사 ${result.added}건을 추가했습니다.`);
-                if (button) window.NewsMotion.success(button);
-            });
-        } else ui.toast('이미 클리핑한 기사입니다.');
-        return result.added;
+        let added = 0;
+        const saved = await modify(() => {
+            for (const item of items) {
+                if (reports.add({title:item.title, link:item.link, source:item.source,
+                    pubdate:item.pubDate, originallink:item.originalLink,
+                    aliases:item.aliases || button?.closest('.news-card')?.dataset.aliases
+                }, category || '기타')) added++;
+            }
+            return added > 0;
+        });
+        if (saved) {
+            const note = reports.current().manual === null ? '' : ' 자유 편집본은 유지됩니다. 보고서 관리에서 목록을 확인하세요.';
+            ui.toast(`[${category || '기타'}] 기사 ${added}건을 추가했습니다.` + note);
+            if (button) window.NewsMotion.success(button);
+        } else if (!issue) ui.toast('이미 클리핑한 기사입니다.');
+        return saved ? added : 0;
     }
     window.clipArticles = clipArticles;
     window.clipArticleFromData = function (title, link, content, source, pubDate, originalLink, button, category) {
@@ -111,23 +162,23 @@
     }
 
     function download(value, suffix = '') {
-        const day = new Intl.DateTimeFormat('sv-SE', { timeZone: 'Asia/Seoul' }).format(new Date());
+        const day = reports?.data.active || 'local';
         ui.download(window.ClippingCopyFormatter.formatClippingText(value, { includeUrls: true }), `clipping-${day}${suffix}.txt`);
     }
     document.getElementById('downloadLocalDraft')?.addEventListener('click', () => download(currentText(), '-local'));
-    document.getElementById('downloadStoredDraft')?.addEventListener('click', () => download(draft.stored, '-stored'));
+    document.getElementById('downloadStoredDraft')?.addEventListener('click', () => ui.download(localStorage.getItem('news.reports.v1') || '', 'stored-reports.json','application/json'));
     document.getElementById('reloadStoredDraft')?.addEventListener('click', () => {
         if (!confirm('저장본을 불러오면 이 탭의 변경 내용이 사라집니다. 필요한 파일을 보관했나요?')) return;
-        draft.reload();
-        if (!draft.dirty) display(doc.compactArticleSpacing(draft.text));
-        updateStatus();
+        unsaved = false;
+        reports = null;
+        syncDraft();
     });
     document.getElementById('retryClippingSave')?.addEventListener('click', () => {
-        syncDraft();
-        if (draft.dirty) persist(draft.text);
+        if (unsaved) captureEdit(true);
+        else syncDraft();
     });
     window.addEventListener('storage', event => {
-        if (event.key === draft.key || event.key === null) syncDraft();
+        if (event.key === 'news.reports.v1' || event.key === null) syncDraft();
     });
     window.addEventListener('focus', syncDraft);
     window.addEventListener('pageshow', syncDraft);
@@ -147,7 +198,9 @@
                 pane.innerHTML = html;
                 window.renderActiveAlerts?.();
                 syncDraft();
-                const initialText = doc.compactArticleSpacing(draft.text);
+                if (!reports) throw new Error(window.reportLoadError || warnings.unreadable);
+                const initialText = doc.compactArticleSpacing(reports.text());
+                tools.renderControls();
                 if (Editor) {
                     initializing = true;
                     try {
@@ -155,7 +208,9 @@
                             el: document.getElementById('editor'), height: '600px',
                             initialEditType: 'wysiwyg', previewStyle: 'vertical',
                             theme: document.body.classList.contains('dark-mode') ? 'dark' : '',
-                            initialValue: initialText,
+                            initialValue: tools.editorValue(initialText),
+                            customHTMLSanitizer: tools.sanitizeEditorHTML,
+                            linkAttributes: {target: '_blank', rel: 'noopener noreferrer'},
                             toolbarItems: [['heading', 'bold', 'italic', 'strike'], ['hr', 'quote'],
                                 ['ul', 'ol', 'task'], ['table', 'link'], ['code', 'codeblock']],
                             events: { change: captureEdit }
@@ -178,7 +233,7 @@
                 document.getElementById('copyTextWithoutUrlsBtn').addEventListener('click', event => copy(false, event.currentTarget));
                 document.getElementById('downloadClippingBtn').addEventListener('click', () => download(currentText()));
                 document.getElementById('clearTextBtn').addEventListener('click', () => {
-                    if (confirm('작성 중인 클리핑을 비울까요? 필요한 내용은 먼저 파일로 보관해주세요.')) setText(doc.emptyText);
+                    if (confirm('작성 중인 클리핑을 비울까요? 필요한 내용은 먼저 파일로 보관해주세요.')) modify(() => reports.clear());
                 });
                 document.getElementById('clearAllAlertsBtn')?.addEventListener('click', () => window.clearAllAlerts());
                 updateStatus();

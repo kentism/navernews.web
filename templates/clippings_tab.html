@@ -25,6 +25,10 @@
     <div id="editor" class="clipping-editor-container"></div>
     <p class="local-save-status">초안은 현재 브라우저에 저장됩니다.</p>
 
+    <details class="inline-alert-panel" id="report-manager">
+        <summary><span>보고서 관리 · 날짜별 보관 및 백업</span>{{ icon('chevron-down') }}</summary>
+        <div id="report-controls"></div>
+    </details>
     {% include 'clipping_compare.html' %}
     {% if assistant_enabled %}{% include 'assistant_compare.html' %}{% endif %}
 
