@@ -1,6 +1,8 @@
 *
 !main.py
 !scraper.py
+!media_sources.py
+!period_search.py
 !requirements.txt
 !templates/
 !static/

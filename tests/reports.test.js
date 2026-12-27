@@ -63,3 +63,12 @@ test('stale writes and damaged storage fail closed',()=>{
     assert.equal(open(),undefined);
     assert.equal(storage.get('news.reports.v1'),'{');
 });
+
+test('production Markdown stays available to the editor without changing the original',()=>{
+    const raw = '**보고서**\n<https://example.org/>';
+    const {open,storage} = fixture(raw);
+    const r = open();
+    assert.equal(r.current().markdown,raw);
+    assert.equal(storage.get('clippedTextContent'),raw);
+    assert.equal(storage.has('news.reports.v1'),false);
+});

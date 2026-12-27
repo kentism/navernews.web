@@ -91,7 +91,7 @@ function createReports() {
     const legacy = localStorage.getItem('clippedTextContent');
     const today = koreaDay(new Date());
     let data = saved === null ? {version:1, legacy, active:today, days:{
-        [today]: {items:[], manual:legacy === renderReport(blankReport()) ? null : legacy}
+        [today]: legacy === renderReport(blankReport()) ? blankReport() : {items:[], manual:legacy, markdown:legacy}
     }} : validateBackup(JSON.parse(saved));
     let previous = null;
     const current = () => data.days[data.active];
@@ -228,7 +228,7 @@ function renderControls() {
         });
     }
     if (legacy !== null) button(tools,'기존 원문 복원',()=>{
-        if (confirm('이 날짜의 편집본에 기존 클리핑 원문을 복원할까요?')) modifyReport(()=>reports.edit(legacy));
+        if (confirm('이 날짜의 편집본에 기존 클리핑 원문을 복원할까요?')) modifyReport(()=>reports.edit(legacy,legacy));
     });
     button(tools,'텍스트 저장',()=>downloadReport(active+'.txt',reports.text(),'text/plain;charset=utf-8'));
     button(tools,'전체 JSON 백업',()=>downloadReport('뉴스클리핑-'+active+'.json',reports.export(),'application/json'));
@@ -265,10 +265,7 @@ function renderControls() {
             memo.placeholder = '내부 메모';
             memo.setAttribute('aria-label','내부 메모');
             memo.value = item.memo;
-            memo.addEventListener('change',()=>{
-                try { reports.change(i,{memo:memo.value}); }
-                catch(error) { reportError(error); }
-            });
+            memo.addEventListener('change',()=>modifyReport(()=>reports.change(i,{memo:memo.value})));
             row.append(title,select,memo);
             button(row,'↑',()=>modifyReport(()=>reports.move(i,-1))).setAttribute('aria-label','위로 이동');
             button(row,'↓',()=>modifyReport(()=>reports.move(i,1))).setAttribute('aria-label','아래로 이동');

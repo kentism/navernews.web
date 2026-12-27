@@ -7,21 +7,21 @@ const scripts = ['ui_common', 'search_results', 'notifications', 'main', 'news_c
 
 function app(stored = {}) {
     const listeners = [], writes = [], redirects = [], calls = [];
-    const document = {
+    const document = { dispatchEvent(){},
         querySelector: () => ({content:'test-token'}),
         getElementById: () => null,
         addEventListener(type, fn) { if (type === 'DOMContentLoaded') listeners.push(fn); }
     };
     const notice = {hidden:true};
     document.getElementById = id => id === 'sessionNotice' ? notice : null;
-    const ctx = vm.createContext({document, URL, FormData, Response, calls, writes, redirects, notice,
+    const ctx = vm.createContext({document, Event, navigator:{}, URL, FormData, Response, calls, writes, redirects, notice,
         addEventListener(){}, removeEventListener(){}, clearTimeout, setTimeout,
         location: {replace: path => redirects.push(path)},
         localStorage: {getItem: k => stored[k] ?? null, setItem: (k,v) => {stored[k]=v; writes.push([k,v]);}},
         fetch: async (path, opts) => {calls.push([path,opts]); return ctx.response;}
     });
     ctx.window = ctx;
-    for (const file of [...scripts, 'static/js/clipping_document.js','static/js/clipping_draft.js','static/js/clipping_service.js']) {
+    for (const file of [...scripts, 'static/js/clipping_document.js','static/js/reports.js','static/js/clipping_service.js']) {
         vm.runInContext(read(file), ctx);
 
     }
@@ -46,7 +46,7 @@ test('opening page leaves legacy report untouched, clipping preserves section', 
     ctx.clipArticleFromData('뉴스','https://example.org/', '', '언론','2025-05-02T12:00:00',ctx.safeUrl('javascript:alert(1)'),null,'기타');
     const text = ctx.getClippingText();
     assert.ok(text.includes(legacy.trim()));
-    assert.match(text,/■ 기타[\s\S]*▷ 언론 : 뉴스/);
+    assert.equal(ctx.reports.current().items[0].title,'뉴스');
     assert.ok(!text.includes('javascript:'));
     if (ctx.reports) {
         assert.equal(reports().length,0);

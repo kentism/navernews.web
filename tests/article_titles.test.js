@@ -172,19 +172,21 @@ test('유효하지 않은 출처 링크를 결과로 사용하지 않는다', as
 
 test('확인이 완료되어도 이미 작성된 클리핑은 덮어쓰지 않는다', async () => {
     const f = fixture(), c = f.makeCard(), writes = [];
-    const document = { getElementById: () => null, addEventListener() {} };
+    const document = { getElementById: () => null, addEventListener() {}, dispatchEvent(){} };
     const window = {
         addEventListener() {}, removeEventListener() {},
         ClippingDraft: require('../static/js/clipping_draft.js'),
         localStorage: {
-            getItem() { return writes.at(-1) ?? '기존 편집 내용'; },
+            getItem(key) { return key === 'news.reports.v1' ? writes.at(-1) ?? null : '기존 편집 내용'; },
             setItem(key, text) { writes.push(text); }
         },
         NewsArticleTitles: f.checks, NewsMotion: { success() {} },
         NewsUI: { toast() {} },
-        ClippingDocument: { emptyText: '', insertArticles(text, items) { return { added: 1, text: text + '\n' + items[0].title }; } }
+        ClippingDocument: require('../static/js/clipping_document.js')
     };
-    vm.runInNewContext(fs.readFileSync(require.resolve('../static/js/clipping_service.js'), 'utf8'), { window, document });
+    vm.runInNewContext(['reports','clipping_service'].map(name =>
+        fs.readFileSync(require.resolve('../static/js/'+name+'.js'), 'utf8')).join('\n'),
+        { window, document, localStorage:window.localStorage, URL, Event, navigator:{} });
     window.clipArticleFromData(short, 'https://example.com/a', '', '매체', '', '', c.clipButton, '기타');
     const original = writes.at(-1);
     await f.checks.confirm(c.button);
@@ -192,5 +194,6 @@ test('확인이 완료되어도 이미 작성된 클리핑은 덮어쓰지 않�
     assert.equal(writes.length, 1);
     assert.equal(writes.at(-1), original);
     window.clipArticleFromData(short, 'https://example.com/b', '', '매체', '', '', c.clipButton, '기타');
-    assert.ok(writes.at(-1).endsWith(full));
+    assert.equal(window.reports.current().items.at(-1).title, full);
+    assert.equal(window.reports.text(),'기존 편집 내용');
 });

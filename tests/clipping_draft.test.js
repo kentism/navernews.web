@@ -6,7 +6,7 @@ const { createDraft } = require('../static/js/clipping_draft.js');
 const { createEditorLoader } = require('../static/js/editor_loader.js');
 const doc = require('../static/js/clipping_document.js');
 const formatter = require('../static/js/clipping_copy_formatter.js');
-const service = fs.readFileSync(require.resolve('../static/js/clipping_service.js'), 'utf8');
+const service = fs.readFileSync(require.resolve('../static/js/reports.js'), 'utf8') + '\n' + fs.readFileSync(require.resolve('../static/js/clipping_service.js'), 'utf8');
 
 function store(value = null) {
     return {
@@ -67,7 +67,25 @@ test('읽기 오류와 키 없음, 빈 문자열을 구분하며 기존 초안�
     assert.equal(localStorage.writes, 0);
 });
 
-function tab(localStorage, request = async () => ({ text: async () => '' })) {
+function tab(storage, request = async () => ({ text: async () => '' })) {
+    const localStorage = {
+        getItem(key) {
+            if (key === 'clippedTextContent') return null;
+            assert.equal(key, 'news.reports.v1');
+            if (storage.raw && storage.value === storage.snapshot) return storage.raw;
+            if (storage.value === null) return null;
+            return JSON.stringify({version:1, active:'2026-12-27', legacy:null,
+                days:{'2026-12-27':{items:[],manual:storage.value}}});
+        },
+        setItem(key, raw) {
+            assert.equal(key,'news.reports.v1');
+            if (storage.blockWrite) throw Error('quota');
+            const data = JSON.parse(raw);
+            storage.raw = raw;
+            storage.value = storage.snapshot = data.days[data.active].manual;
+            storage.writes++;
+        }
+    };
     const elements = {};
     const handlers = new Map(), downloads = [], messages = [];
     function element() {
@@ -89,7 +107,7 @@ function tab(localStorage, request = async () => ({ text: async () => '' })) {
     };
     const document = {
         getElementById(id) { return elements[id]; },
-        createElement: element, querySelector: () => pane, addEventListener() {},
+        dispatchEvent(){}, createElement: element, querySelector: () => pane, addEventListener() {},
         body: { classList: { contains: () => false } }
     };
     const window = {
@@ -99,7 +117,7 @@ function tab(localStorage, request = async () => ({ text: async () => '' })) {
         addEventListener(event, handler) { handlers.set(event, handler); },
         removeEventListener(event) { handlers.delete(event); }
     };
-    vm.runInNewContext(service, { window, document, confirm: () => true });
+    vm.runInNewContext(service, { window, document, URL, Event, localStorage, navigator:{}, confirm: () => true });
     return { window, elements, downloads, messages, handlers };
 }
 
@@ -114,7 +132,7 @@ test('다른 탭에서 추가한 뒤 클리핑 화면을 처음 열어도 최신
     assert.equal(storage.value, saved);
     assert.equal(storage.writes, 1);
     storage.value = '변경\n\n■ 기타\n\n▷ 기사\n\n<https://example.org/2>';
-    b.handlers.get('storage')({ key: 'clippedTextContent' });
+    b.handlers.get('storage')({ key: 'news.reports.v1' });
     assert.equal(b.window.getClippingText(), doc.compactArticleSpacing(storage.value));
     assert.equal(storage.writes, 1);
 });
@@ -149,14 +167,20 @@ test('검색 중 저장 실패를 전역에 알리고 화면 요청 없이 TXT �
     assert.equal(a.elements.clippingDraftNotice.hidden, false);
     assert.match(a.elements.clippingDraftMessage.textContent, /저장에 실패/);
     assert.equal(a.handlers.has('beforeunload'), true);
-    assert.deepEqual(a.messages, []);
+    assert.match(a.messages[0], /저장에 실패/);
     a.elements.downloadLocalDraft.click();
     assert.match(a.downloads[0].name, /-local\.txt$/);
     assert.match(a.downloads[0].text, /메모[\s\S]*https:\/\/example.org\/1/);
     assert.equal(storage.value, '메모');
     storage.blockWrite = false;
+    const day = a.window.reports.data.active;
+    await a.window.modifyClippingReport(()=>a.window.reports.select('2025-01-02'));
+    assert.equal(a.window.reports.data.active,day);
+    await a.window.modifyClippingReport(()=>a.window.reports.edit('수정'), true);
+    assert.equal(a.elements.clippingDraftNotice.hidden,false);
     a.elements.retryClippingSave.click();
     assert.equal(storage.value, a.window.getClippingText());
+    assert.equal(a.window.reports.current().items[0].naver,item.link);
     assert.equal(a.handlers.has('beforeunload'), false);
     assert.equal(a.elements.clippingDraftNotice.hidden, true);
 });
@@ -173,8 +197,10 @@ test('저장 알림 전 입력이 충돌하면 양쪽 초안을 각각 내려받
     a.handlers.get('focus')();
     a.elements.downloadLocalDraft.click();
     a.elements.downloadStoredDraft.click();
-    assert.deepEqual(a.downloads.map(x => x.text), ['이 탭', '다른 탭']);
-    assert.match(a.downloads[1].name, /-stored\.txt$/);
+    assert.equal(a.downloads[0].text,'이 탭');
+    const backup = JSON.parse(a.downloads[1].text);
+    assert.equal(backup.days[backup.active].manual,'다른 탭');
+    assert.equal(a.downloads[1].name,'stored-reports.json');
     assert.equal(a.window.getClippingText(), '이 탭');
     a.elements.reloadStoredDraft.click();
     assert.equal(a.window.getClippingText(), '다른 탭');

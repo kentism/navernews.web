@@ -87,7 +87,9 @@ class Alerts(Offline, unittest.IsolatedAsyncioTestCase):
         req = Request(self.request.scope)
         response = await self.m.sse_notifications(req, tab, cursor)
         stream = response.body_iterator
-        self.addAsyncCleanup(stream.aclose)
+        async def close_stream():
+            await stream.aclose()
+        self.addAsyncCleanup(close_stream)
         self.assertEqual(payload(await anext(stream)), dict(type="connected", replay_limit=100, replay_seconds=120))
         return stream
 

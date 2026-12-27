@@ -167,5 +167,13 @@
     }
     document.addEventListener('click', recordRead);
     document.addEventListener('auxclick', recordRead);
-    window.NewsResults = {parse, pageInfo, buildQuery, phrases, articleGroups, matchesFilters, update, syncControls};
+    function mergeCards(list, added) {
+        const timestamp = card => {
+            const time = Date.parse(card.dataset.pubdate);
+            return Number.isFinite(time) ? time : -Infinity;
+        };
+        const cards = [...list.querySelectorAll('.news-card'), ...added];
+        list.append(...cards.sort((a,b) => timestamp(b) - timestamp(a)));
+    }
+    window.NewsResults = {mergeCards, parse, pageInfo, buildQuery, phrases, articleGroups, matchesFilters, update, syncControls};
 }());

@@ -16,6 +16,7 @@
     <link rel="stylesheet" as="style" crossorigin
         href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
     <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}?v=title-confirm-1">
+    <link rel="stylesheet" href="{{ url_for('static', path='css/reports.css') }}?v=1">
     <link rel="stylesheet" href="{{ url_for('static', path='css/clipping_draft.css') }}?v=1">
     <link rel="stylesheet" href="{{ url_for('static', path='css/clipping_review.css') }}?v=1">
     <link rel="stylesheet" href="{{ url_for('static', path='css/search_overview.css') }}?v=1">
@@ -99,7 +100,7 @@
         <div id="clippingDraftNotice" class="clipping-draft-notice" hidden>
             <span role="alert" id="clippingDraftMessage"></span>
             <button type="button" class="btn-small" id="downloadLocalDraft">이 탭 TXT 저장</button>
-            <button type="button" class="btn-small" id="downloadStoredDraft">저장본 TXT 저장</button>
+            <button type="button" class="btn-small" id="downloadStoredDraft">저장본 JSON 저장</button>
             <button type="button" class="btn-small" id="reloadStoredDraft">저장본 불러오기</button>
             <button type="button" class="btn-small" id="retryClippingSave">저장 재시도</button>
         </div>
@@ -160,9 +161,9 @@
     <script src="{{ url_for('static', path='js/clipping_copy_formatter.js') }}?v=spacing-1"></script>
     <script src="{{ url_for('static', path='js/article_titles.js') }}?v=cards-1"></script>
     <script src="{{ url_for('static', path='js/news_cards.js') }}?v=integrated-2"></script>
-    <script src="{{ url_for('static', path='js/clipping_draft.js') }}?v=1"></script>
+    <script src="{{ url_for('static', path='js/reports.js') }}?v=1"></script>
     <script src="{{ url_for('static', path='js/editor_loader.js') }}?v=1"></script>
-    <script src="{{ url_for('static', path='js/clipping_service.js') }}?v=draft-1"></script>
+    <script src="{{ url_for('static', path='js/clipping_service.js') }}?v=reports-1"></script>
     <script src="{{ url_for('static', path='js/clipping_review.js') }}?v=1"></script>
     <script src="{{ url_for('static', path='js/clipping_compare.js') }}?v=1"></script>
     {% if assistant_enabled %}

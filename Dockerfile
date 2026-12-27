@@ -4,7 +4,7 @@ RUN useradd --create-home clippingapp
 WORKDIR /app
 COPY requirements.txt .
 RUN pip install --no-cache-dir -r requirements.txt
-COPY main.py scraper.py ./
+COPY main.py scraper.py media_sources.py period_search.py ./
 COPY templates ./templates
 COPY static ./static
 USER clippingapp

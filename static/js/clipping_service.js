@@ -7,6 +7,7 @@
     let issue = reports ? '' : 'unreadable';
     let unsaved = false;
     let pending = 0;
+    let failedBatch = null;
     const warn = error => {
         issue = reports ? 'failed' : 'unreadable';
         try { if (reports?.changed()) issue = 'conflict'; } catch (_) { issue = 'unreadable'; }
@@ -29,7 +30,7 @@
         event.returnValue = true;
     }
     function updateStatus() {
-        const warning = warnings[issue];
+        const warning = warnings[issue] || (failedBatch && warnings.failed);
         const notice = document.getElementById('clippingDraftNotice');
         if (notice) {
             notice.hidden = !warning;
@@ -39,7 +40,7 @@
             document.getElementById('reloadStoredDraft').hidden = issue !== 'conflict';
             document.getElementById('retryClippingSave').hidden = issue === 'conflict';
         }
-        if (unsaved || pending) window.addEventListener('beforeunload', warnBeforeLeaving);
+        if (unsaved || pending || failedBatch) window.addEventListener('beforeunload', warnBeforeLeaving);
         else window.removeEventListener('beforeunload', warnBeforeLeaving);
         const status = document.getElementById('clippingSaveStatus');
         if (!status) return;
@@ -53,7 +54,11 @@
         return editor?.getMarkdown() ?? document.getElementById('clippingTextArea')?.value;
     }
     function currentText() {
-        return rawEditor() ?? reports?.text() ?? '';
+        if (!editor?.getHTML) return rawEditor() ?? reports?.text() ?? '';
+        const body = document.createElement('template');
+        body.innerHTML = tools.sanitizeEditorHTML(editor.getHTML());
+        for (const br of body.content.querySelectorAll('br')) br.replaceWith('\n');
+        return [...body.content.childNodes].map(node => node.textContent === '\n' ? '' : node.textContent).join('\n');
     }
     window.getClippingText = currentText;
 
@@ -71,6 +76,10 @@
 
     // Serialize writes across tabs. The store checks the previous snapshot again inside the lock.
     async function modify(action, edit = false) {
+        if (failedBatch && !edit) {
+            ui.toast('먼저 저장에 실패한 기사를 다시 저장해주세요.');
+            return false;
+        }
         if (!reports || (unsaved && !edit)) return warn();
         pending++;
         updateStatus();
@@ -100,12 +109,12 @@
         const value = rawEditor();
         if (force !== true && value === displayedText) return;
         displayedText = value;
-        const plain = window.ClippingCopyFormatter.formatClippingText(value);
+        const plain = currentText();
         modify(() => reports.edit(plain, editor ? value : null), true);
     }
 
     function syncDraft() {
-        if (pending || unsaved) return;
+        if (pending || unsaved || failedBatch) return;
         try {
             if (!reports || reports.changed()) {
                 tools.reload();
@@ -120,13 +129,16 @@
     }
 
     async function clipArticles(items, category, button) {
+        if (failedBatch) return false;
         syncDraft();
+        const day = reports?.data.active;
         let added = 0;
         const saved = await modify(() => {
+            if (reports.data.active !== day) throw Error('보고 날짜가 변경됐습니다.');
             for (const item of items) {
                 if (reports.add({title:item.title, link:item.link, source:item.source,
                     pubdate:item.pubDate, originallink:item.originalLink,
-                    aliases:item.aliases || button?.closest('.news-card')?.dataset.aliases
+                    aliases:item.aliases || button?.closest('.news-card')?.dataset?.aliases
                 }, category || '기타')) added++;
             }
             return added > 0;
@@ -135,6 +147,9 @@
             const note = reports.current().manual === null ? '' : ' 자유 편집본은 유지됩니다. 보고서 관리에서 목록을 확인하세요.';
             ui.toast(`[${category || '기타'}] 기사 ${added}건을 추가했습니다.` + note);
             if (button) window.NewsMotion.success(button);
+        } else if (issue === 'failed') {
+            failedBatch = {items, category, day};
+            updateStatus();
         } else if (!issue) ui.toast('이미 클리핑한 기사입니다.');
         return saved ? added : 0;
     }
@@ -165,17 +180,26 @@
         const day = reports?.data.active || 'local';
         ui.download(window.ClippingCopyFormatter.formatClippingText(value, { includeUrls: true }), `clipping-${day}${suffix}.txt`);
     }
-    document.getElementById('downloadLocalDraft')?.addEventListener('click', () => download(currentText(), '-local'));
+    document.getElementById('downloadLocalDraft')?.addEventListener('click', () => {
+        const extra = failedBatch?.items.map(item => item.title + '\n' + (item.originalLink || item.link)).join('\n');
+        download([currentText(), extra].filter(Boolean).join('\n\n'), '-local');
+    });
     document.getElementById('downloadStoredDraft')?.addEventListener('click', () => ui.download(localStorage.getItem('news.reports.v1') || '', 'stored-reports.json','application/json'));
     document.getElementById('reloadStoredDraft')?.addEventListener('click', () => {
         if (!confirm('저장본을 불러오면 이 탭의 변경 내용이 사라집니다. 필요한 파일을 보관했나요?')) return;
         unsaved = false;
+        failedBatch = null;
         reports = null;
         syncDraft();
     });
     document.getElementById('retryClippingSave')?.addEventListener('click', () => {
         if (unsaved) captureEdit(true);
-        else syncDraft();
+        else if (failedBatch) {
+            if (reports.changed() || reports.data.active !== failedBatch.day) return warn();
+            const {items, category} = failedBatch;
+            failedBatch = null;
+            clipArticles(items, category);
+        } else syncDraft();
     });
     window.addEventListener('storage', event => {
         if (event.key === 'news.reports.v1' || event.key === null) syncDraft();
@@ -228,7 +252,7 @@
                     area.addEventListener('input', captureEdit);
                     document.getElementById('editor').replaceChildren(area);
                 }
-                displayedText = currentText();
+                displayedText = rawEditor();
                 document.getElementById('copyTextBtn').addEventListener('click', event => copy(true, event.currentTarget));
                 document.getElementById('copyTextWithoutUrlsBtn').addEventListener('click', event => copy(false, event.currentTarget));
                 document.getElementById('downloadClippingBtn').addEventListener('click', () => download(currentText()));
@@ -249,7 +273,10 @@
                 save.type = 'button';
                 save.textContent = '이 탭 TXT 저장';
                 save.className = 'btn-small';
-                save.addEventListener('click', () => download(currentText(), '-local'));
+                save.addEventListener('click', () => {
+        const extra = failedBatch?.items.map(item => item.title + '\n' + (item.originalLink || item.link)).join('\n');
+        download([currentText(), extra].filter(Boolean).join('\n\n'), '-local');
+    });
                 pane.append(message, retry, save);
             } finally { loading = null; }
         })();

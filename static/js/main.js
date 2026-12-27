@@ -177,7 +177,7 @@
             const next = wrapper.querySelector('.search-results-list');
             const current = panel.querySelector('.search-results-list');
             const added = [...next.querySelectorAll('.news-card')];
-            if (added.length) current.querySelector('.news-items').append(...added);
+            if (added.length) window.NewsResults.mergeCards(current.querySelector('.news-items'), added);
             panel.paged = true;
             panel.dataset.start = next.dataset.nextStart;
             panel.dataset.hasMore = next.dataset.hasMore;

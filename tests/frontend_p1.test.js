@@ -88,3 +88,13 @@ test('SSE accepts structured heartbeats and article events, rejects malformed da
     const event={type:'article',event_id:'1',keyword:'키워드',article_id:'x',timestamp:123,item:{title:'예시'}};
     assert.equal(ctx.parseStream(JSON.stringify(event)).event_id,'1');
 });
+
+test('newer second-page results are merged ahead of older cards, invalid dates last',()=>{
+    const card = pubdate => ({dataset:{pubdate}});
+    const prior = [card('2026-01-01'),card('invalid')];
+    let ordered;
+    const list = {querySelectorAll:()=>prior,append:(...nodes)=>ordered=nodes};
+    const fresh = card('2026-01-02');
+    app().mergeCards(list,[fresh]);
+    assert.deepEqual(ordered,[fresh,...prior]);
+});

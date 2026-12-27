@@ -13,3 +13,5 @@
     #report-controls .report-row input { flex: 1 1 120px; }
     #report-controls .report-tools > * { flex: 1 1 125px; }
 }
+
+.advanced-search-dropdown.show { max-height: calc(100dvh - 135px); overflow-y: auto; }
