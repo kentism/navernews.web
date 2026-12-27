@@ -1,0 +1,20 @@
+.clipping-compare p { margin: 0 0 10px; color: var(--text-sub); font-size: 13px; }
+.clipping-compare-actions { display: flex; flex-wrap: wrap; gap: 8px; align-items: center; }
+.clipping-compare-actions button[hidden] { display: none; }
+.clipping-compare-actions input { width: min(340px, 100%); padding: 6px; font-size: 13px; }
+.clipping-compare-actions input::file-selector-button {
+    margin-right: 8px;
+    padding: 3px 8px;
+    border: 1px solid var(--border-color);
+    border-radius: 4px;
+    color: var(--text-main);
+    background: var(--card-bg);
+    cursor: pointer;
+}
+#clippingCompareStatus:not(:empty) { margin-top: 12px; color: var(--text-main); }
+#clippingCompareResults { max-height: 44vh; overflow: auto; overflow-wrap: anywhere; }
+#clippingCompareResults h3 { font-size: 14px; margin: 12px 0 4px; }
+#clippingCompareResults ul { margin: 0; padding: 0; list-style: none; }
+#clippingCompareResults li { padding: 10px 0; border-top: 1px solid var(--border-color); }
+#clippingCompareResults li p { margin: 2px 0; color: var(--text-main); }
+#clippingCompareResults small { display: block; color: var(--text-sub); font-size: 12px; }

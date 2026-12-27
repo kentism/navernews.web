@@ -1,0 +1,49 @@
+.assistant-compare {
+    margin: 16px 0;
+    padding: 12px 16px;
+    border: 1px solid var(--border-color);
+    border-radius: 8px;
+    background: var(--card-bg);
+    overflow-wrap: anywhere;
+}
+.assistant-compare .compare-heading,
+.assistant-compare .compare-actions {
+    display: flex;
+    align-items: center;
+    justify-content: space-between;
+    flex-wrap: wrap;
+    gap: 10px;
+}
+.assistant-compare .compare-heading > :first-child { flex: 1; min-width: min(180px, 100%); }
+.assistant-compare p { margin: 3px 0 0; color: var(--text-sub); font-size: 13px; }
+#assistantComparePanel { margin-top: 12px; padding-top: 12px; border-top: 1px solid var(--border-color); }
+#assistantCompareClose { width: 28px; height: 28px; border: none; }
+#assistantCompareTitles {
+    margin: 12px 0;
+    max-height: 34vh;
+    padding: 6px 12px 6px 40px;
+    background: var(--bg-color);
+    border-radius: 6px;
+    overflow-y: auto;
+    font-variant-numeric: tabular-nums;
+}
+#assistantCompareTitles li { padding: 5px 0; white-space: pre-wrap; }
+#assistantCompareTitles li::marker { color: var(--text-sub); }
+.assistant-compare label { display: flex; align-items: center; gap: 8px; font-size: 13px; cursor: pointer; }
+.assistant-compare input { flex: none; margin: 0; width: 16px; height: 16px; accent-color: var(--text-main); }
+#assistantComparePairs { max-height: 48vh; overflow-y: auto; }
+.assistant-compare .compare-pair {
+    display: grid;
+    grid-template-columns: repeat(2, minmax(0, 1fr));
+    gap: 12px 24px;
+    margin-top: 14px;
+    padding-top: 14px;
+    border-top: 1px solid var(--border-color);
+}
+.assistant-compare .compare-title { margin-top: 8px; white-space: pre-wrap; }
+.assistant-compare .compare-links { display: flex; align-items: center; flex-wrap: wrap; gap: 8px; }
+.assistant-compare .compare-links strong { margin-right: auto; }
+.assistant-compare .btn-small { height: 30px; padding: 0 8px; font-size: 12px; }
+@media (max-width: 700px) {
+    .assistant-compare .compare-pair { grid-template-columns: minmax(0, 1fr); }
+}

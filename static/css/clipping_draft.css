@@ -1,0 +1,15 @@
+.clipping-draft-notice:not([hidden]) {
+    display: flex;
+    align-items: center;
+    flex-wrap: wrap;
+    gap: 6px;
+    padding: 8px var(--app-gutter);
+    background: var(--bg-color);
+    border-bottom: 1px solid var(--border-color);
+}
+.clipping-draft-notice [role="alert"] {
+    flex: 1 1 300px;
+    color: var(--danger-color);
+    font-size: 13px;
+}
+.clipping-draft-notice button[hidden] { display: none; }

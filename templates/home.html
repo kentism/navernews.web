@@ -1,37 +1,32 @@
-<section class="brief">
-    <div class="brief-heading">
-        <div><p id="workDate">보고 날짜</p><h2>언론 동향 보고서</h2></div>
-        <button class="btn-small" id="openReport">보고서 열기 →</button>
+<section class="home-workspace" aria-labelledby="homeHeading">
+    <div class="workspace-heading">
+        <div><p class="section-label">검색 작업공간</p><h2 id="homeHeading">검색어 모음</h2></div>
+        <button id="searchSavedKeywordsBtn" type="button" class="btn btn-primary">
+            {{ icon('search') }}전체 검색<span id="batchSearchCount" class="button-count">0</span>
+        </button>
     </div>
-    <div id="workCounts"></div>
-    <div class="brief-heading">
-        <h3>열린 검색 탭</h3>
-        <button class="btn-small btn-hero-cta">새 검색</button>
+    <div class="home-columns">
+        <section class="saved-searches" aria-label="저장 검색어">
+            <div class="subsection-heading"><h3>저장 검색어</h3><span id="homeKeywordCount" class="muted-count">0 / 15</span></div>
+            <ol id="homeKeywordList" class="saved-keyword-list"></ol>
+            <p id="homeKeywordsEmpty" class="empty-msg" hidden>저장된 검색어가 없습니다.</p>
+            <form id="homeKeywordForm" class="keyword-add-form">
+                <input id="homeKeywordInput" type="text" maxlength="300" autocomplete="off" placeholder="새 검색어" aria-label="저장할 검색어">
+                <button type="submit" class="icon-button" title="검색어 추가" aria-label="검색어 추가">{{ icon('plus') }}</button>
+            </form>
+            <p id="homeKeywordsStatus" class="local-save-status" role="status"></p>
+        </section>
+        <section class="home-recent" aria-labelledby="recentSearchHeading">
+            <div class="subsection-heading"><h3 id="recentSearchHeading">최근 검색</h3></div>
+            <ul id="homeRecentKeywords" class="home-recent-list"></ul>
+        </section>
     </div>
-    <div id="workTabs"></div>
-    <p>제목과 네이버 제공 요약을 검색합니다. 수신한 범위에서만 최신순으로 정렬합니다.</p>
-</section>
-
-<section class="search-settings">
-    <h2>시작할 때 열 검색어</h2>
-    <p>순서와 검색어를 편집한 뒤 저장하세요. 다음 접속부터 이 브라우저에 적용됩니다.</p>
-    <div id="defaultKeywords"></div>
-    <button class="btn-small" id="addDefault">검색어 추가</button>
-    <button class="btn-small" id="saveDefaults">순서와 검색어 저장</button>
-</section>
-
-<section class="home-faq">
-    <h2>자주 묻는 질문</h2>
-    <details>
-        <summary><strong>🙋 창을 닫아두어도 알림이 오나요?</strong></summary>
-        <p>앱을 닫으면 수신을 보장할 수 없습니다. 창을 열어 두고 데스크톱 알림 권한을 허용하세요.</p>
-    </details>
-    <details>
-        <summary><strong>🙋 필터가 얼마나 정확한가요?</strong></summary>
-        <p>고급 조건은 받은 기사의 제목과 요약에 적용됩니다. 날짜·언론사·읽음·클립 필터와 최신순 정렬은 이 탭에서 받은 범위에만 적용됩니다.</p>
-    </details>
-    <details>
-        <summary><strong>🙋 네트워크가 불안정해서 연결이 끊기면 어쩌죠?</strong></summary>
-        <p>연결이 끊기면 시스템이 자동으로 재연결을 시도하며, 상단에 표시된 복구 범위를 벗어난 기사는 검색 탭에서 새로고침해 확인하세요.</p>
-    </details>
+    {% include 'search_plan.html' %}
+    <section id="searchOverview" class="search-overview" aria-labelledby="overviewTitle" hidden>
+        <div class="subsection-heading">
+            <h3 id="overviewTitle">열린 탭 조회 현황</h3>
+            <span class="muted-count" id="overviewSummary" role="status"></span>
+        </div>
+        <ul id="overviewRows"></ul>
+    </section>
 </section>
