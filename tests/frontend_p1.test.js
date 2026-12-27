@@ -6,21 +6,23 @@ const fs = require('node:fs');
 function app(storage = new Map()) {
     const ctx = vm.createContext({
         URL, Response, FormData, AbortController, crypto, console, setTimeout, clearTimeout,
-        navigator: {}, document: {addEventListener(){}, querySelectorAll:()=>[], getElementById:()=>null},
+        navigator: {}, addEventListener(){}, NewsMotion:{endLoading(){}}, document: {addEventListener(){}, querySelectorAll:()=>[], getElementById:()=>null},
         localStorage: {getItem:k=>storage.get(k)??null, setItem:(k,v)=>storage.set(k,v)}
     });
     ctx.window = ctx;
-    for (const file of ['security','search','alerts','main']) {
+    for (const file of ['ui_common','search_batch','search_results','notifications','main']) {
         const path = 'static/js/'+file+'.js';
         if (fs.existsSync(path)) vm.runInContext(fs.readFileSync(path,'utf8'),ctx);
     }
-    return ctx;
+    return Object.assign(ctx, ctx.NewsResults, ctx.NewsAlerts);
 }
 
 test('advanced phrases preserve quotes, internal spaces, punctuation and operator boundaries', () => {
     const ctx = app();
     assert.equal(ctx.buildQuery(' A-B +C++ -old ', '한국  "뉴스"\nA+B', 'x\\y\n-서울 역'),
         'A-B +C++ -old +"한국  \\"뉴스\\"" +"A+B" -"x\\\\y" -"-서울 역"');
+    assert.equal(ctx.phrases('가, 나 다',false),'가\n나 다');
+    assert.equal(ctx.phrases('"나 다" 라',true),'나 다\n라');
     assert.equal(ctx.buildQuery('기본', '\n  ', ''),'기본');
 });
 test('raw pagination advances through empty filtered pages, stops on end or invalid loop', () => {
@@ -31,15 +33,18 @@ test('raw pagination advances through empty filtered pages, stops on end or inva
     assert.throws(()=>ctx.pageInfo(headers(8,1),8));
 });
 test('stale initial, paging and auto requests cannot win against refresh or close', () => {
-    const ctx = app(), state = {};
-    for (let i=0;i<3;i++) {
-        const old = ctx.beginRequest(state);
-        const current = ctx.beginRequest(state);
-        assert.ok(old.aborted);
-        assert.ok(!current.aborted);
+    const ctx = app(), panel = {dataset:{},querySelector:()=>null,querySelectorAll:()=>[]};
+    const search = ctx.NewsSearch;
+    for (const kind of ['latest','more','notification']) {
+        const old = search.beginRequest(panel,kind);
+        const current = search.beginRequest(panel,'latest');
+        assert.ok(old.signal.aborted);
+        assert.ok(!current.signal.aborted);
+        search.finishRequest(panel,old);
+        assert.equal(panel.searchController,current);
+        search.finishRequest(panel,current);
+        assert.ok(!panel.searchController);
     }
-    ctx.cancelRequest(state);
-    assert.ok(!state.controller);
 });
 test('transitive aliases across pages transfer ownership after a tab closes', () => {
     const ctx = app();
@@ -60,18 +65,17 @@ test('inclusive date filters in Seoul, source, read and clipping state', () => {
     assert.ok(!ctx.matchesFilters({...row,pubdate:'bad'},f,true,false));
 });
 test('saved defaults can be reordered, deduplicated or explicitly emptied', () => {
-    const ctx = app();
-    assert.equal(ctx.defaultKeywords().length,3);
-    ctx.saveDefaults(['과방위','KBS','과방위','']);
-    assert.deepEqual([...ctx.defaultKeywords()],['과방위','KBS']);
-    ctx.saveDefaults([]);
-    assert.equal(ctx.defaultKeywords().length,0);
+    const {readKeywords} = require('../static/js/home_keywords.js');
+    const defaults = ['과방위','KBS','언론'];
+    assert.equal(readKeywords(null,defaults).length,3);
+    assert.deepEqual(readKeywords('["KBS","과방위","KBS",""]',defaults),['KBS','과방위']);
+    assert.deepEqual(readKeywords('[]',defaults),[]);
 });
 test('separate pages share watches and suppress duplicate alerts through aliases', async () => {
     const storage=new Map([['watchedKeywords','["한글"]']]);
     const a=app(storage),b=app(storage);
-    assert.notEqual(a.sseClientId,b.sseClientId);
-    assert.ok(b.keywordWatchSet.has('한글'));
+    assert.notEqual(a.clientId,b.clientId);
+    assert.ok(b.watching());
     assert.ok(await a.claimAlert(['id1','id2']));
     assert.ok(!await b.claimAlert(['id2','id3']));
     assert.ok(!await a.claimAlert(['id3']));

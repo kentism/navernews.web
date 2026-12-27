@@ -5,6 +5,8 @@
 <head>
     <meta charset="UTF-8">
     <meta name="viewport" content="width=device-width, initial-scale=1.0">
+    <meta http-equiv="Content-Security-Policy"
+        content="script-src 'self'; img-src 'self' data: blob:; object-src 'none'; base-uri 'none'; form-action 'self'; connect-src 'self'">
     <title>로그인 - 뉴스 클리핑</title>
     <link rel="stylesheet" as="style" crossorigin
         href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
@@ -12,7 +14,7 @@
 </head>
 
 <body class="login-page">
-    <script src="{{ url_for('static', path='js/login.js') }}?v=login-1"></script>
+    <script src="{{ url_for('static', path='js/login.js') }}?v=csrf-2"></script>
     <main class="login-main">
         <section class="login-panel" aria-labelledby="loginTitle">
             <header class="login-heading">
@@ -20,6 +22,7 @@
                 <p>KCSC · News Clipping</p>
             </header>
             <form class="login-form" action="/login" method="POST">
+                <input type="hidden" name="csrf_token" value="{{ csrf_token }}">
                 <label for="loginPassword">비밀번호</label>
                 <input id="loginPassword" type="password" name="password" autocomplete="current-password"
                     maxlength="256" required autofocus{% if error %} aria-invalid="true" aria-describedby="loginError"{% endif %}>

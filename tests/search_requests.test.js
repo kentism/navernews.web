@@ -41,14 +41,14 @@ function fixture() {
             }
         };
         // Use mode and initial count as a stand-in for the server-rendered result list.
-        Object.defineProperty(content, 'innerHTML', { set(html) {
-            const [mode, initial = 2] = html.split('/');
+        content.replaceChildren = html => {
+            const [mode, initial = 2] = typeof html === 'string' ? html.split('/') : ['latest'];
             list = element();
             list.dataset.mode = mode;
             items = element();
             items.after = controls => list.append(controls);
             items.children = Array.from({ length: Number(initial) }, (_, index) => ({ id: index }));
-        } });
+        };
         panels.push(panel);
         return panel;
     }
@@ -59,6 +59,7 @@ function fixture() {
     };
     const window = {
         addEventListener() {},
+        NewsResults: {parse: html => window.NewsUI.resultsFragment(html), update() {}},
         NewsCards: { create(item, term) {
             const card = { id: item.id, term };
             card.querySelector = () => ({ focus() { card.focused = true; } });
@@ -67,7 +68,8 @@ function fixture() {
         NewsMotion: { endLoading() {}, mountLoading() {}, syncLoading() {}, revealResults() {},
             setBusy(button, value) { button.busy = value; } },
         NewsUI: {
-            read: () => 'test-client', readArray: () => ['방송', '통신', '[속보] 방송'], write() {},
+            resultsFragment: html => html === 'latest' ? element() : html,
+            read: () => 'test-client', readArray: key => key === 'watchedKeywords' ? ['방송', '통신', '[속보] 방송'] : [], write() {},
             toast(message) { messages.push(message); },
             request(url, { signal, body }) {
                 return new Promise((resolve, reject) => requests.push({ url, signal, body, reject,
@@ -89,7 +91,7 @@ function fixture() {
     return { tab, requests, messages, search: window.NewsSearch, collect: window.NewsSearchCollection.collect,
         cards: window.NewsCards,
         async nextFrame() { frames.shift()(); await new Promise(resolve => setImmediate(resolve)); },
-        notify(keyword) { stream.onmessage({ data: `[${keyword}] 새 기사` }); } };
+        notify(keyword) { stream.onmessage({ data: JSON.stringify({type:'article', article_id:keyword, event_id:keyword, keyword, item:{title:'새 기사'}}) }); } };
 }
 
 test('여러 검색어 기간 조회는 최신순 탭을 재사용해도 지정한 기간으로 새로 요청한다', async () => {

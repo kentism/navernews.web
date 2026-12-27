@@ -16,13 +16,14 @@
     }
 
     function setLink(anchor, value) {
-        if (!/^https?:\/\//i.test(value)) { anchor.remove(); return; }
+        if (!root.NewsUI.safeUrl(value)) { anchor.remove(); return; }
         anchor.href = value;
     }
 
     function create(item, term) {
         const card = document.getElementById('newsCardTemplate').content.firstElementChild.cloneNode(true);
-        Object.assign(card.dataset, { title: item.title, link: item.link, originallink: item.originallink,
+        Object.assign(card.dataset, { articleId: item.article_id || '', aliases: (item.aliases || []).join(','),
+            title: item.title, link: root.NewsUI.safeUrl(item.link), originallink: root.NewsUI.safeUrl(item.originallink),
             source: item.source, pubdate: item.pubDate, domain: item.domain });
         card.querySelector('.news-source').textContent = item.source;
         const date = card.querySelector('.news-date');

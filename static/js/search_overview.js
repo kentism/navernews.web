@@ -18,8 +18,9 @@
             warning = !info.complete || Boolean(info.invalid);
         } else if (info) {
             caption = '최신순';
-            const shown = panel.querySelector('.news-items').childElementCount;
-            detail = (Number(data.start) - 1) + '건 확인 · ' + shown + '건 표시';
+            const items = panel.querySelector('.news-items');
+            const shown = items.childElementCount - items.querySelectorAll('.news-card[hidden]').length;
+            detail = (info.checked ?? Math.max(0, Number(data.start) - 1)) + '건 확인 · ' + shown + '건 표시';
             warning = panel.querySelector('.search-results-list').dataset.limitReached === 'true';
             state = warning ? '한도 도달' : data.hasMore === 'true' ? '추가 조회 가능' : '조회 완료';
         }

@@ -16,6 +16,8 @@ function fixture() {
     const env = {
         window, AbortController,
         document: {
+            createElement: () => ({content:{querySelector: () => ({content:'renewed'})}}),
+            querySelector: () => ({ content: 'fixture' }),
             getElementById: id => id === 'sessionNotice' ? notice : null,
             querySelectorAll: selector => selector === '.watch-checkbox' ? boxes : [],
             addEventListener: window.addEventListener
@@ -31,11 +33,12 @@ function fixture() {
         EventSource: class {
             constructor(url) { this.url = url; streams.push(this); }
             close() { this.closed = true; }
-            connected() { this.onmessage({ data: 'connected:same-client' }); }
+            connected() { this.onmessage({ data: JSON.stringify({type:'connected',replay_seconds:120,replay_limit:100}) }); }
         },
         setTimeout(callback, ms) { timers.set(callback, ms); return callback; },
         clearTimeout(callback) { timers.delete(callback); },
         async fetch(url, options) {
+            if (url === '/') return {ok:true, text:async () => ''};
             requests.push({ url, options, keywords: options.body && JSON.parse(options.body).keywords });
             return config.reply(url);
         }
@@ -158,4 +161,24 @@ test('늦은 동기화 실패가 다른 탭에서 저장한 새 목록을 덮지
     assert.deepEqual(f.boxes.map(box => box.checked), [false, true]);
     assert.equal(f.storage.watchedKeywords, '["통신"]');
     assert.deepEqual(f.writes, ['watchedKeywords']);
+});
+
+test('서로 다른 탭 ID, JSON 재연결 커서, 중복 수신과 감시 목록 변경', async () => {
+    const f = fixture(), other = fixture(), first = f.streams[0];
+    assert.notEqual(first.url, other.streams[0].url);
+    first.connected();
+    await settle();
+    f.otherTab(['통신']);
+    await settle();
+    assert.deepEqual(f.requests.at(-1).keywords, ['통신']);
+    assert.equal(f.requests.at(-1).options.headers['X-CSRF-Token'], 'fixture');
+    const message = {type:'article',event_id:'id +1',article_id:'a',keyword:'통신',item:{title:'뉴스',aliases:['a','b']}};
+    first.onmessage({data:JSON.stringify(message)});
+    first.onmessage({data:JSON.stringify({...message,article_id:'b'})});
+    first.onmessage({data:JSON.stringify({type:'ping'})});
+    await settle();
+    assert.equal(f.messages.length,1);
+    f.timer(45000);
+    assert.ok(first.closed);
+    assert.ok(f.streams[1].url.includes('last_event_id=id%20%2B1'));
 });
