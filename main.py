@@ -20,6 +20,7 @@ from markupsafe import Markup, escape
 from pydantic import BaseModel
 
 from scraper import Failure, fetch_news, get_budget, split_query
+from period_search import collect_articles
 
 
 @asynccontextmanager
@@ -97,6 +98,9 @@ class Access:
                 started = True
                 message["headers"].append((b"cache-control", b"no-store"))
                 message["headers"].append((b"referrer-policy", b"no-referrer"))
+                message["headers"].append((b"content-security-policy",
+                                           b"img-src 'self' data: blob:; object-src 'none'; "
+                                           b"base-uri 'self'; frame-ancestors 'none'; form-action 'self'"))
                 if path in ("/login", "/logout") and "access_token" in request.cookies:
                     expired = Response()
                     expired.delete_cookie("access_token", path="/", httponly=True,
@@ -195,15 +199,34 @@ async def logout(request: Request):
     return response
 
 
+@app.get("/api/session")
+async def session_status():
+    return {"authenticated": True}
+
+
+def render_page(request, name, **context):
+    return templates.TemplateResponse(request=request, name=name,
+                                      context=dict(context, csrf_token=request.state.session.csrf,
+                                                   assistant_enabled=False))
+
+
 @app.get("/")
 async def home(request: Request):
-    return templates.TemplateResponse(request=request, name="index.html",
-                                      context={"csrf_token": request.state.session.csrf})
+    defaults = os.getenv("DEFAULT_KEYWORDS", "방송미디어통신심의위원회,방송미디어통신위원회,과방위")
+    return render_page(request, "index.html",
+                       default_keywords=[kw.strip() for kw in defaults.split(",") if kw.strip()],
+                       storage_notice="작성 중인 클리핑은 현재 브라우저에 저장됩니다. 완성본은 파일로 보관할 수 있습니다.")
 
 
 @app.get("/clippings-tab")
 async def clippings_tab(request: Request):
-    return templates.TemplateResponse(request=request, name="clippings_tab.html")
+    return render_page(request, "clippings_tab.html", storage_notice="알림 설정은 현재 브라우저에 저장됩니다.")
+
+
+@app.get("/alerts-tab")
+async def alerts_tab(request: Request):
+    return render_page(request, "alerts_tab.html", storage_notice="알림 설정은 현재 브라우저에 저장됩니다.")
+
 
 def time_ago(value):
     """
@@ -252,13 +275,20 @@ def time_ago(value):
 
 def highlight_keyword(text, keyword):
     if not keyword or not text:
-        return escape(text or "")
-    parts = re.split(f"({re.escape(keyword)})", str(text), flags=re.IGNORECASE)
-    return Markup("").join(Markup('<mark class="highlight">{}</mark>').format(part)
+        return escape(str(text or ""))
+    term = split_query(keyword)[0]
+    parts = re.split(f"({re.escape(term)})", str(text), flags=re.IGNORECASE)
+    return Markup("").join(Markup("<mark>{}</mark>").format(part)
                            if i % 2 else escape(part) for i, part in enumerate(parts))
 
 
-templates.env.filters.update(time_ago=time_ago, highlight=highlight_keyword)
+def title_confirmation(item):
+    # The search feed does not independently verify a longer headline.
+    return None
+
+
+templates.env.filters.update(time_ago=time_ago, highlight=highlight_keyword,
+                             title_confirmation=title_confirmation)
 
 
 def clean(value):
@@ -280,7 +310,29 @@ async def search(request: Request, keyword: str = Form(...), start: int = Form(1
                                       headers={"X-Raw-Count": str(page.raw_count), "X-Total": str(page.total),
                                                "X-Next-Start": str(page.next_start),
                                                "X-Has-More": str(int(page.has_more))},
-                                      context={"items": page.items, "keyword": keyword, "start": page.next_start})
+                                      context={"items": page.items, "keyword": keyword, "start": page.next_start,
+                                               "mode": "latest", "page": page})
+
+
+def period_response(result, keyword, since, until, chunked):
+    limit = 100 if chunked else len(result.items)
+    html = templates.get_template("search_results.html").render(
+        items=result.items[:limit], keyword=keyword, mode="period", since=since, until=until)
+    remaining = [dict(item.model_dump(), confirmation=title_confirmation(item), time_ago=time_ago(item.pubDate))
+                 for item in result.items[limit:]]
+    return JSONResponse(dict(html=html, remaining=remaining, highlight_term=split_query(keyword)[0],
+                             article_count=len(result.items), checked_count=result.checked_count,
+                             complete=result.complete, limit_reached=not result.complete,
+                             duplicate_count=result.duplicate_count, invalid_date_count=result.invalid_date_count))
+
+
+@app.post("/api/search/collect")
+async def collect(keyword: str = Form(...), since: str = Form(...), until: str = Form(""),
+                  chunked: bool = Form(False)):
+    keyword = clean(keyword)
+    split_query(keyword)
+    result = await collect_articles(keyword, since, until)
+    return await asyncio.to_thread(period_response, result, keyword, since, until, chunked)
 
 
 # A client is one page within one authenticated session.
