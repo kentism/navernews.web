@@ -15,14 +15,14 @@
         href="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' viewBox='0 0 100 100'%3E%3Ctext y='75' font-size='75'%3EN%3C/text%3E%3C/svg%3E">
     <link rel="stylesheet" as="style" crossorigin
         href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/static/pretendard.min.css" />
-    <link rel="stylesheet" href="{{ url_for('static', path='css/style.css') }}?v=title-confirm-1">
-    <link rel="stylesheet" href="{{ url_for('static', path='css/reports.css') }}?v=1">
-    <link rel="stylesheet" href="{{ url_for('static', path='css/clipping_draft.css') }}?v=1">
-    <link rel="stylesheet" href="{{ url_for('static', path='css/clipping_review.css') }}?v=1">
-    <link rel="stylesheet" href="{{ url_for('static', path='css/search_overview.css') }}?v=1">
-    <link rel="stylesheet" href="{{ url_for('static', path='css/clipping_compare.css') }}?v=1">
+    <link rel="stylesheet" href="/static/css/style.css?v=title-confirm-1">
+    <link rel="stylesheet" href="/static/css/reports.css?v=1">
+    <link rel="stylesheet" href="/static/css/clipping_draft.css?v=1">
+    <link rel="stylesheet" href="/static/css/clipping_review.css?v=1">
+    <link rel="stylesheet" href="/static/css/search_overview.css?v=1">
+    <link rel="stylesheet" href="/static/css/clipping_compare.css?v=1">
     {% if assistant_enabled %}
-    <link rel="stylesheet" href="{{ url_for('static', path='css/assistant_compare.css') }}?v=1">
+    <link rel="stylesheet" href="/static/css/assistant_compare.css?v=1">
     {% endif %}
     <meta name="csrf-token" content="{{ csrf_token }}">
 </head>
@@ -155,29 +155,29 @@
             <p class="title-confirm-status" data-title-status role="status" aria-live="polite"></p>
         </div>
     </template>
-    <script src="{{ url_for('static', path='js/ui_common.js') }}?v=integrated-2"></script>
-    <script src="{{ url_for('static', path='js/ui_motion.js') }}?v=motion-1"></script>
-    <script src="{{ url_for('static', path='js/clipping_document.js') }}?v=spacing-1"></script>
-    <script src="{{ url_for('static', path='js/clipping_copy_formatter.js') }}?v=spacing-1"></script>
-    <script src="{{ url_for('static', path='js/article_titles.js') }}?v=cards-1"></script>
-    <script src="{{ url_for('static', path='js/news_cards.js') }}?v=integrated-2"></script>
-    <script src="{{ url_for('static', path='js/reports.js') }}?v=1"></script>
-    <script src="{{ url_for('static', path='js/editor_loader.js') }}?v=1"></script>
-    <script src="{{ url_for('static', path='js/clipping_service.js') }}?v=reports-1"></script>
-    <script src="{{ url_for('static', path='js/clipping_review.js') }}?v=1"></script>
-    <script src="{{ url_for('static', path='js/clipping_compare.js') }}?v=1"></script>
+    <script src="/static/js/ui_common.js?v=integrated-2"></script>
+    <script src="/static/js/ui_motion.js?v=motion-1"></script>
+    <script src="/static/js/clipping_document.js?v=spacing-1"></script>
+    <script src="/static/js/clipping_copy_formatter.js?v=spacing-1"></script>
+    <script src="/static/js/article_titles.js?v=cards-1"></script>
+    <script src="/static/js/news_cards.js?v=integrated-2"></script>
+    <script src="/static/js/reports.js?v=1"></script>
+    <script src="/static/js/editor_loader.js?v=1"></script>
+    <script src="/static/js/clipping_service.js?v=reports-1"></script>
+    <script src="/static/js/clipping_review.js?v=1"></script>
+    <script src="/static/js/clipping_compare.js?v=1"></script>
     {% if assistant_enabled %}
-    <script src="{{ url_for('static', path='js/assistant_compare.js') }}?v=1"></script>
+    <script src="/static/js/assistant_compare.js?v=1"></script>
     {% endif %}
-    <script src="{{ url_for('static', path='js/notifications.js') }}?v=integrated-2"></script>
-    <script src="{{ url_for('static', path='js/search_collection.js') }}?v=integrated-2"></script>
-    <script src="{{ url_for('static', path='js/search_batch.js') }}?v=workspace-3"></script>
-    <script src="{{ url_for('static', path='js/home_keywords.js') }}?v=integrated-2"></script>
-    <script src="{{ url_for('static', path='js/search_tabs.js') }}?v=motion-1"></script>
-    <script src="{{ url_for('static', path='js/search_overview.js') }}?v=integrated-2"></script>
-    <script src="{{ url_for('static', path='js/search_plan.js') }}?v=1"></script>
-    <script src="{{ url_for('static', path='js/search_results.js') }}?v=integrated-2"></script>
-    <script src="{{ url_for('static', path='js/main.js') }}?v=integrated-2"></script>
+    <script src="/static/js/notifications.js?v=integrated-2"></script>
+    <script src="/static/js/search_collection.js?v=integrated-2"></script>
+    <script src="/static/js/search_batch.js?v=workspace-3"></script>
+    <script src="/static/js/home_keywords.js?v=integrated-2"></script>
+    <script src="/static/js/search_tabs.js?v=motion-1"></script>
+    <script src="/static/js/search_overview.js?v=integrated-2"></script>
+    <script src="/static/js/search_plan.js?v=1"></script>
+    <script src="/static/js/search_results.js?v=integrated-2"></script>
+    <script src="/static/js/main.js?v=integrated-2"></script>
 </body>
 
 </html>

@@ -9,6 +9,26 @@ from test_server import Offline
 
 
 class RenderedSession(Offline, unittest.TestCase):
+    def test_https_edge_with_http_upstream(self):
+        with TestClient(self.main.app, base_url="https://testserver", follow_redirects=False) as c:
+            nonce = c.get("/login").context["csrf_token"]
+            self.assertEqual(c.post("/login", data=dict(password=self.key, csrf_token=nonce)).status_code, 303)
+            for path in ("/login", "/"):
+                with self.subTest(path=path):
+                    response = c.get("http://testserver" + path, headers={
+                        "cookie": "session=" + c.cookies["session"], "x-forwarded-proto": "https"})
+                    self.assertEqual(response.status_code, 200)
+                    page = BeautifulSoup(response.text, "html.parser")
+                    urls = [tag.get("href") or tag.get("src") for tag in page.select("link[href],script[src]")]
+                    assets = [url for url in urls if urlsplit(url).path.startswith("/static/")]
+                    self.assertTrue(any("/css/style.css" in url for url in assets))
+                    self.assertTrue(any("/js/" in url for url in assets))
+                    for url in assets:
+                        self.assertTrue(url.startswith("/static/"), url)
+                        asset = c.get(url)
+                        self.assertEqual(asset.status_code, 200)
+                        self.assertIn("text/css" if ".css?" in url else "javascript", asset.headers["content-type"])
+
     def has_local_asset(self, urls, path):
         return any(parsed.path == path and (not parsed.netloc or parsed.netloc == "testserver")
                    for parsed in map(urlsplit, urls))
